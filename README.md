@@ -61,6 +61,25 @@ on the root URL).
   with the loaded-data window limits stated on the page
 - **Repo filters**: language, topic, visibility, archived status, text
   search, and sorts (pushed/stars/health/size/name), remembered per user
+- **Gists**: recent gists on the overview with language and file counts;
+  secret gists appear only for the token owner with private visibility on
+- **Starred board** (`/gh-nexus/u/<username>/starred`): starred repos with
+  starred-at dates, language donut, top topics, recently starred and
+  biggest repos starred, filter + CSV export
+- **People explorer** (`/gh-nexus/u/<username>/people`): followers,
+  following, mutuals, and one-way follows, computed within the loaded
+  lists (up to 300 each)
+- **True contribution calendar**: GitHub's GraphQL contribution calendar
+  with a year selector (token mode — GraphQL has no unauthenticated
+  access). Counts can include private contributions, so it is hidden in
+  public view, where the public-events heatmap shows instead
+- **Security alerts**: open Dependabot alerts per repo by severity
+  (token owner, Dependabot alerts read permission), rolled up on the
+  overview, integrated into needs-attention, detailed on repo pages;
+  repos with alerts disabled or missing permission are labeled, and the
+  whole section hides in public view
+- **Release downloads**: per-release asset download counts on repo pages
+  and an on-demand aggregate tile on the overview
 
 ## How the data works
 
@@ -81,7 +100,7 @@ Generate one at GitHub → Settings → Developer settings → Fine-grained
 personal access tokens, with read-only permissions:
 
 Actions · Artifact metadata · Contents · Deployments · Environments ·
-Issues · Pages · Pull Requests · Metadata (automatic)
+Issues · Pages · Pull Requests · Dependabot alerts · Metadata (automatic)
 
 Do **not** grant Secrets, Variables, Webhooks, or any write permission — a
 dashboard only ever looks. Never paste the token into chat or code.
@@ -111,11 +130,10 @@ npm run preview    # serve the production build
 
 - Phase 4 is in: private-repo toggle, compare mode, share card, year in
   review, repo filter upgrades.
-- Phase 5 (planned): gists, starred-repo breakdown, followers explorer,
-  true contribution calendar (GraphQL, token mode), security-alert counts,
-  release download counts.
+- Phase 5 is in: gists, starred-repo breakdown, people explorer, true
+  contribution calendar (GraphQL, token mode), Dependabot security-alert
+  counts, release download counts.
 - Phase 6 (planned): multi-account watchlist, in-tab workflow-failure
-  alerts, embeddable README badge (needs a tiny worker — the one feature
-  that would break the no-backend rule, so it is an explicit decision).
+  alerts (polling; no backend).
 
 Spec: [SPEC.md](SPEC.md).
