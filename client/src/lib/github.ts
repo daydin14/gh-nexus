@@ -1,4 +1,7 @@
-import type { GhEvent, Profile, Quota, Repo, Snapshot, WorkflowRun } from './types';
+import type {
+  Contributor, Deployment, DeploymentsBundle, GhEvent, PrBundle, PrItem,
+  Profile, Quota, Repo, RepoDetail, Snapshot, WorkflowRun,
+} from './types';
 
 const API = 'https://api.github.com';
 
@@ -95,6 +98,8 @@ function toRun(repo: string, d: any): WorkflowRun {
     runNumber: d.run_number, createdAt: d.created_at, updatedAt: d.updated_at,
     durationSec: d.status === 'completed' ? Math.max(0, Math.round((updated - created) / 1000)) : null,
     htmlUrl: d.html_url,
+    headSha: d.head_sha ?? null,
+    headCommitAt: d.head_commit?.timestamp ?? null,
   };
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
@@ -194,6 +199,237 @@ export async function fetchSnapshot(username: string, token: string | null): Pro
     events,
     quota,
     runRepos,
+    warnings,
+  };
+}
+
+/* ---------------- Phase 2: lazy per-page fetches ---------------- */
+
+async function batched<T>(
+  items: T[],
+  size: number,
+  fn: (item: T) => Promise<void>,
+): Promise<boolean> {
+  let rateLimited = false;
+  for (let i = 0; i < items.length && !rateLimited; i += size) {
+    const results = await Promise.allSettled(items.slice(i, i + size).map(fn));
+    for (const r of results) {
+      if (r.status === 'rejected' && r.reason instanceof GitHubError && r.reason.kind === 'rate-limit') {
+        rateLimited = true;
+      }
+    }
+  }
+  return rateLimited;
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+async function fetchRepoDeployments(
+  username: string,
+  repoName: string,
+  token: string | null,
+  withStatuses: boolean,
+): Promise<{ deployments: Deployment[]; quota: Quota | null }> {
+  const res = await api<any[]>(
+    `/repos/${encodeURIComponent(username)}/${encodeURIComponent(repoName)}/deployments?per_page=20`,
+    token,
+  );
+  const deployments: Deployment[] = res.data.map((d) => ({
+    id: d.id,
+    repo: repoName,
+    environment: d.environment ?? 'production',
+    ref: d.ref ?? '',
+    sha: d.sha ?? '',
+    createdAt: d.created_at,
+    state: null,
+    stateAt: null,
+    environmentUrl: null,
+    htmlUrl: d.html_url ?? null,
+  }));
+  let quota = res.quota;
+  if (withStatuses && deployments.length) {
+    // Latest status only for the newest deployment per environment (call budget).
+    const latestByEnv = new Map<string, Deployment>();
+    for (const d of deployments) {
+      const existing = latestByEnv.get(d.environment);
+      if (!existing || Date.parse(d.createdAt) > Date.parse(existing.createdAt)) {
+        latestByEnv.set(d.environment, d);
+      }
+    }
+    await batched([...latestByEnv.values()], 4, async (dep) => {
+      try {
+        const sres = await api<any[]>(
+          `/repos/${encodeURIComponent(username)}/${encodeURIComponent(repoName)}/deployments/${dep.id}/statuses?per_page=1`,
+          token,
+        );
+        quota = sres.quota ?? quota;
+        const latest = sres.data[0];
+        if (latest) {
+          dep.state = latest.state ?? null;
+          dep.stateAt = latest.created_at ?? null;
+          dep.environmentUrl = latest.environment_url || null;
+        }
+      } catch (err) {
+        if (err instanceof GitHubError && err.kind === 'rate-limit') throw err;
+        // Status unknown is fine — deployment still listed.
+      }
+    });
+  }
+  return { deployments, quota };
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+/**
+ * Deployments for repos with Pages or loaded workflow runs. Lazy: only
+ * fetched when the Sites board (or a repo page) is opened.
+ */
+export async function fetchDeploymentsBundle(
+  snap: Snapshot,
+  token: string | null,
+): Promise<DeploymentsBundle> {
+  const warnings: string[] = [];
+  let quota: Quota | null = snap.quota;
+  const cap = token ? 30 : 12;
+  const candidates = snap.repos
+    .filter((r) => !r.archived && (r.hasPages || snap.runRepos.includes(r.name)))
+    .slice(0, cap);
+  const deployments: Deployment[] = [];
+  const reposChecked: string[] = [];
+  const rateLimited = await batched(candidates, 4, async (repo) => {
+    try {
+      const result = await fetchRepoDeployments(snap.username, repo.name, token, true);
+      quota = result.quota ?? quota;
+      reposChecked.push(repo.name);
+      deployments.push(...result.deployments);
+    } catch (err) {
+      if (err instanceof GitHubError && err.kind === 'rate-limit') throw err;
+      warnings.push(`Could not load deployments for ${repo.name}.`);
+    }
+  });
+  if (rateLimited) {
+    warnings.push('Hit the GitHub rate limit while loading deployments — showing partial data. Add a token in Settings for a 5,000/hour limit.');
+  }
+  if (snap.repos.length > candidates.length) {
+    warnings.push(`Deployments checked for ${candidates.length} of ${snap.repos.length} repos (Pages/active first) to respect rate limits.`);
+  }
+  return {
+    username: snap.username,
+    fetchedAt: new Date().toISOString(),
+    deployments,
+    reposChecked,
+    quota,
+    warnings,
+  };
+}
+
+/**
+ * Authored PRs via the search API (1 call, most recent 100). Search has its
+ * own limit (10/min unauthenticated, 30/min with token) — callers cache
+ * aggressively and surface errors readably.
+ */
+export async function fetchPrBundle(username: string, token: string | null): Promise<PrBundle> {
+  const q = encodeURIComponent(`author:${username} type:pr`);
+  let res;
+  try {
+    res = await api<{ total_count: number; items: unknown[] }>(
+      `/search/issues?q=${q}&per_page=100&sort=created&order=desc`,
+      token,
+    );
+  } catch (err) {
+    if (err instanceof GitHubError && err.kind === 'rate-limit') {
+      throw new GitHubError(
+        'rate-limit',
+        `GitHub search rate limit reached (${token ? '30' : '10'}/minute ${token ? 'with token' : 'without a token'}). Wait a minute and retry${token ? '' : ', or add a read-only token in Settings'}.`,
+        err.quota,
+      );
+    }
+    throw err;
+  }
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  const items: PrItem[] = (res.data.items as any[]).map((d) => ({
+    id: d.id,
+    number: d.number,
+    title: d.title,
+    repoFullName: String(d.repository_url ?? '').replace('https://api.github.com/repos/', ''),
+    state: d.state === 'open' ? 'open' : 'closed',
+    createdAt: d.created_at,
+    closedAt: d.closed_at ?? null,
+    mergedAt: d.pull_request?.merged_at ?? null,
+    htmlUrl: d.html_url,
+  }));
+  /* eslint-enable @typescript-eslint/no-explicit-any */
+  const warnings: string[] = [];
+  if (res.data.total_count > items.length) {
+    warnings.push(`Showing the ${items.length} most recent of ${res.data.total_count} authored PRs.`);
+  }
+  return {
+    username,
+    fetchedAt: new Date().toISOString(),
+    totalCount: res.data.total_count,
+    items,
+    quota: res.quota,
+    warnings,
+  };
+}
+
+/** Lazy repo detail: languages, contributors, deployments, fresh runs (4 calls). */
+export async function fetchRepoDetail(
+  username: string,
+  repoName: string,
+  token: string | null,
+): Promise<RepoDetail> {
+  const warnings: string[] = [];
+  let quota: Quota | null = null;
+  const enc = encodeURIComponent;
+  const base = `/repos/${enc(username)}/${enc(repoName)}`;
+
+  let languages: Record<string, number> = {};
+  let contributors: Contributor[] = [];
+  let runs: WorkflowRun[] = [];
+  let deployments: Deployment[] = [];
+
+  const results = await Promise.allSettled([
+    api<Record<string, number>>(`${base}/languages`, token),
+    api<unknown[]>(`${base}/contributors?per_page=12`, token),
+    api<{ workflow_runs: unknown[] }>(`${base}/actions/runs?per_page=50`, token),
+    fetchRepoDeployments(username, repoName, token, true),
+  ]);
+
+  const [langRes, contribRes, runsRes, depRes] = results;
+  if (langRes.status === 'fulfilled') {
+    languages = langRes.value.data;
+    quota = langRes.value.quota ?? quota;
+  } else if (langRes.reason instanceof GitHubError && langRes.reason.kind === 'rate-limit') {
+    throw langRes.reason;
+  } else warnings.push('Could not load language breakdown.');
+
+  if (contribRes.status === 'fulfilled') {
+    quota = contribRes.value.quota ?? quota;
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    contributors = (contribRes.value.data as any[]).map((d) => ({
+      login: d.login, avatarUrl: d.avatar_url, contributions: d.contributions, htmlUrl: d.html_url,
+    }));
+    /* eslint-enable @typescript-eslint/no-explicit-any */
+  } else warnings.push('Could not load contributors.');
+
+  if (runsRes.status === 'fulfilled') {
+    quota = runsRes.value.quota ?? quota;
+    runs = runsRes.value.data.workflow_runs.map((d) => toRun(repoName, d));
+  } else warnings.push('Could not load workflow runs for this repo.');
+
+  if (depRes.status === 'fulfilled') {
+    deployments = depRes.value.deployments;
+    quota = depRes.value.quota ?? quota;
+  } else warnings.push('Could not load deployments for this repo.');
+
+  return {
+    username,
+    repo: repoName,
+    fetchedAt: new Date().toISOString(),
+    languages,
+    contributors,
+    deployments,
+    runs,
+    quota,
     warnings,
   };
 }
