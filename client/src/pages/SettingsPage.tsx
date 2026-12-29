@@ -4,7 +4,8 @@ import { useStore } from '../stores/store';
 
 const READ_ONLY_SCOPES = [
   'Actions', 'Artifact metadata', 'Contents', 'Deployments', 'Environments',
-  'Issues', 'Pages', 'Pull Requests', 'Metadata (added automatically)',
+  'Issues', 'Pages', 'Pull Requests', 'Dependabot alerts',
+  'Metadata (added automatically)',
 ];
 
 export default function SettingsPage() {
