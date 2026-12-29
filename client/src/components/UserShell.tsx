@@ -4,6 +4,7 @@ import { BoardSkeleton } from './placeholders';
 import type { Snapshot } from '../lib/types';
 import { applyPrivateVisibility } from '../lib/metrics';
 import PrivateToggle from './PrivateToggle';
+import WatchButton from './WatchButton';
 import { useStore } from '../stores/store';
 
 /** Tab bar shared by all per-user pages. */
@@ -86,6 +87,7 @@ export default function UserShell({
             {loading && ' · refreshing…'}
           </p>
         </div>
+        <WatchButton username={snap.username} />
         <PrivateToggle hasPrivate={hasPrivate} />
         <button
           className="btn btn-sm btn-outline"
