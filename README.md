@@ -1,0 +1,73 @@
+# gh-nexus
+
+Charts and metrics for any GitHub user — repositories, GitHub Pages sites,
+Actions runs, and deployments. Type a username, get a dashboard. No login,
+no backend, $0 to run.
+
+Shareable deep links: `/gh-nexus/u/<username>` (also `?user=<username>`
+on the root URL).
+
+## What it shows (Phase 1)
+
+- Profile header + KPI tiles: repositories, total stars, deploys/30d,
+  CI success %, shipping streak, followers
+- Deploy-frequency chart (12 weeks) and language donut (Recharts)
+- Public-activity heatmap (26 weeks, from GitHub's public events feed)
+- Repo cards with health scores (formula printed on the page — no black box),
+  CI status badges, and live-site links
+- Needs-attention strip: failing latest CI runs, stale repos with open issues
+- Snapshot caching in localStorage with API-quota display, graceful
+  stale-data banner on rate limits, JSON/CSV export
+- Installable PWA with auto-update; dark/light + theme chooser
+
+## How the data works
+
+Everything comes from the public GitHub REST API, called directly from the
+browser. Unauthenticated limit: **60 requests/hour per IP** — a full sync is
+~15 calls (profile + repos + events + workflow runs for the 12 most recently
+active repos), and snapshots are cached so repeat views are free.
+
+### Optional token
+
+Settings accepts a **read-only fine-grained personal access token**, stored
+only in your browser's localStorage and sent only to api.github.com. It raises
+the limit to 5,000/hour and unlocks private repos.
+
+Generate one at GitHub → Settings → Developer settings → Fine-grained
+personal access tokens, with read-only permissions:
+
+Actions · Artifact metadata · Contents · Deployments · Environments ·
+Issues · Pages · Pull Requests · Metadata (automatic)
+
+Do **not** grant Secrets, Variables, Webhooks, or any write permission — a
+dashboard only ever looks. Never paste the token into chat or code.
+
+## Run locally
+
+```bash
+cd client
+npm install
+npm run dev        # http://localhost:5173/gh-nexus/
+npm test           # Vitest metric tests
+npm run typecheck
+npm run build      # production build + dist/404.html SPA fallback copy
+npm run preview    # serve the production build
+```
+
+## Deploy (GitHub Pages)
+
+1. Repo Settings → Pages → Source: **GitHub Actions**
+2. Push/merge to `master` — `.github/workflows/deploy.yml` builds `client/`
+   and deploys. CI (`.github/workflows/ci.yml`) runs typecheck, tests, build.
+3. Verify cold: open the deployed `/gh-nexus/u/<username>` URL directly
+   in a fresh browser and refresh on it (deep links rely on the build-time
+   `404.html` copy, not a cached service worker).
+
+## Roadmap
+
+- Phase 2: cross-repo Actions board (failing/flaky/slow), deployments &
+  sites board with push-to-live cycle time, repo detail pages, PR stats
+- Phase 3: traffic charts, Pages build status, Actions minutes,
+  notifications summary
+
+Spec: [SPEC.md](SPEC.md).
