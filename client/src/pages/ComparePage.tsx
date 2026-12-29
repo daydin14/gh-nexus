@@ -19,7 +19,7 @@ function SideHeader({ snap, publicView }: { snap: Snapshot; publicView: boolean 
         </Link>
         <p className="text-sm text-base-content/60">
           @{snap.profile.login}
-          {snap.includesPrivate && !publicView ? ' · incl. private repos (this browser only)' : ''}
+          {snap.includesPrivate && !publicView ? ' · incl. private · this browser' : ''}
           {publicView ? ' · public view' : ''}
         </p>
       </div>
