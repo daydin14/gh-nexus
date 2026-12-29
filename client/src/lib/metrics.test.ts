@@ -58,6 +58,13 @@ import {
   WATCHLIST_CAP,
   watchlistRow,
   watchlistSummary,
+  ciRateDelta,
+  ciRateSparkline,
+  deploySparkline,
+  deploysDelta,
+  periodDelta,
+  sparklineSegments,
+  weeklyCounts,
 } from './metrics';
 import type {
   Deployment, GhEvent, GistItem, NotificationItem, Person, PrItem, Repo,
@@ -956,5 +963,78 @@ describe('shouldPoll gating', () => {
     expect(shouldPoll({ ...base, watchlistCount: 0 })).toBe(false);
     expect(shouldPoll({ ...base, busy: true })).toBe(false);
     expect(shouldPoll({ ...base, lastCheckedMs: NOW.getTime() - 60_000 })).toBe(false);
+  });
+});
+
+describe('Polish 2: sparklines + period deltas', () => {
+  const deploy = (iso: string) => run({ workflowName: 'Deploy', createdAt: iso });
+
+  it('deploySparkline buckets successful deploys by week', () => {
+    const runs = [
+      deploy('2026-12-29T09:00:00Z'),
+      deploy('2026-12-28T09:00:00Z'),
+      deploy('2026-12-21T09:00:00Z'),
+      run({ workflowName: 'Deploy', conclusion: 'failure', createdAt: '2026-12-29T10:00:00Z' }),
+      run({ workflowName: 'CI', createdAt: '2026-12-29T11:00:00Z' }),
+    ];
+    expect(deploySparkline(runs, 3, NOW)).toEqual([0, 1, 2]);
+  });
+
+  it('ciRateSparkline keeps null for weeks with no decided runs', () => {
+    const runs = [
+      run({ createdAt: '2026-12-29T09:00:00Z' }),
+      run({ conclusion: 'failure', createdAt: '2026-12-28T09:00:00Z' }),
+    ];
+    expect(ciRateSparkline(runs, 3, NOW)).toEqual([null, null, 50]);
+  });
+
+  it('weeklyCounts ignores nulls, invalid, and out-of-window dates', () => {
+    const dates = [
+      '2026-12-29T09:00:00Z', null, 'not-a-date',
+      '2026-12-22T09:00:00Z', '2026-01-01T09:00:00Z',
+    ];
+    expect(weeklyCounts(dates, 2, NOW)).toEqual([1, 1]);
+  });
+
+  it('periodDelta computes delta, pct, and direction (no baseline = null pct)', () => {
+    expect(periodDelta(15, 10)).toEqual({
+      current: 15, previous: 10, delta: 5, pct: 50, direction: 'up',
+    });
+    expect(periodDelta(5, 10).direction).toBe('down');
+    expect(periodDelta(5, 5)).toMatchObject({ delta: 0, pct: 0, direction: 'flat' });
+    expect(periodDelta(5, 0).pct).toBeNull();
+  });
+
+  it('deploysDelta compares the last window with the one before it', () => {
+    const runs = [
+      deploy('2026-12-20T09:00:00Z'), deploy('2026-12-25T09:00:00Z'),
+      deploy('2026-11-20T09:00:00Z'),
+    ];
+    const d = deploysDelta(runs, 30, NOW);
+    expect(d.current).toBe(2);
+    expect(d.previous).toBe(1);
+    expect(d.delta).toBe(1);
+  });
+
+  it('ciRateDelta returns percentage points, null without a baseline', () => {
+    const runs = [
+      run({ createdAt: '2026-12-28T09:00:00Z' }),
+      run({ createdAt: '2026-12-27T09:00:00Z' }),
+      run({ conclusion: 'failure', createdAt: '2026-11-20T09:00:00Z' }),
+      run({ createdAt: '2026-11-19T09:00:00Z' }),
+    ];
+    expect(ciRateDelta(runs, 30, NOW)).toEqual({ current: 100, previous: 50, deltaPp: 50 });
+    expect(ciRateDelta(runs.slice(0, 2), 30, NOW)).toBeNull();
+  });
+
+  it('sparklineSegments scales points and breaks on nulls', () => {
+    const segs = sparklineSegments([0, 10, null, 5, 5], 72, 24, 2);
+    expect(segs).toHaveLength(2);
+    expect(segs[0]).toBe('2,22 19,2');
+    expect(segs[1].split(' ')).toHaveLength(2);
+    expect(sparklineSegments([null, 1, null])).toEqual([]);
+    expect(sparklineSegments([])).toEqual([]);
+    // Flat series must not divide by zero.
+    expect(sparklineSegments([3, 3, 3])).toHaveLength(1);
   });
 });
