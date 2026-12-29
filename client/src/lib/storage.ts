@@ -14,6 +14,9 @@ const SEEN_FAILURES_KEY = 'gh-nexus:alerts-seen';
 const LAST_ALERT_CHECK_KEY = 'gh-nexus:alerts-last-check';
 const snapshotKey = (username: string) => `gh-nexus:snapshot:${username.toLowerCase()}`;
 
+export type Density = 'comfortable' | 'compact';
+export type CardStyle = 'flat' | 'elevated' | 'glass';
+
 export interface Settings {
   token: string;
   theme: string;
@@ -21,11 +24,47 @@ export interface Settings {
   showPrivate: boolean;
   /** Phase 6: in-tab workflow-failure alerts for the watchlist. Default off (opt-in). */
   failureAlerts: boolean;
+  /** Polish 2: layout density. */
+  density: Density;
+  /** Polish 2: card surface style. */
+  cardStyle: CardStyle;
+  /** Polish 2: accent hue id (see ACCENTS). */
+  accent: string;
 }
 
 export const THEMES = [
   'nexus-dark', 'nexus-light', 'dracula', 'synthwave', 'forest', 'retro', 'business', 'cupcake',
 ] as const;
+
+export const DENSITIES: { id: Density; label: string }[] = [
+  { id: 'comfortable', label: 'Comfortable' },
+  { id: 'compact', label: 'Compact' },
+];
+
+export const CARD_STYLES: { id: CardStyle; label: string }[] = [
+  { id: 'flat', label: 'Flat' },
+  { id: 'elevated', label: 'Elevated' },
+  { id: 'glass', label: 'Glass' },
+];
+
+/** Accent hues; hex feeds chart fills, CSS vars (index.css) feed the rest. */
+export const ACCENTS = [
+  { id: 'blue', label: 'Blue', hex: '#2f81f7' },
+  { id: 'violet', label: 'Violet', hex: '#a371f7' },
+  { id: 'green', label: 'Green', hex: '#3fb950' },
+  { id: 'teal', label: 'Teal', hex: '#39c5cf' },
+  { id: 'amber', label: 'Amber', hex: '#d29922' },
+  { id: 'rose', label: 'Rose', hex: '#f778ba' },
+] as const;
+
+export function accentHex(id: string): string {
+  return ACCENTS.find((a) => a.id === id)?.hex ?? ACCENTS[0].hex;
+}
+
+const DEFAULT_SETTINGS: Settings = {
+  token: '', theme: 'nexus-dark', showPrivate: true, failureAlerts: false,
+  density: 'comfortable', cardStyle: 'elevated', accent: 'blue',
+};
 
 export function loadSettings(): Settings {
   try {
@@ -37,10 +76,30 @@ export function loadSettings(): Settings {
         theme: parsed.theme ?? 'nexus-dark',
         showPrivate: parsed.showPrivate ?? true,
         failureAlerts: parsed.failureAlerts ?? false,
+        density: parsed.density === 'compact' ? 'compact' : 'comfortable',
+        cardStyle: parsed.cardStyle === 'flat' || parsed.cardStyle === 'glass'
+          ? parsed.cardStyle
+          : 'elevated',
+        accent: ACCENTS.some((a) => a.id === parsed.accent)
+          ? (parsed.accent as string)
+          : 'blue',
       };
     }
   } catch { /* corrupted storage — fall through to defaults */ }
-  return { token: '', theme: 'nexus-dark', showPrivate: true, failureAlerts: false };
+  return { ...DEFAULT_SETTINGS };
+}
+
+/**
+ * Reflect appearance settings onto <html> data attributes; index.css keys
+ * density/card-style/accent rules off them. index.html does the same inline
+ * before first paint to avoid a flash.
+ */
+export function applyAppearance(settings: Settings): void {
+  const el = document.documentElement;
+  el.setAttribute('data-theme', settings.theme);
+  el.setAttribute('data-density', settings.density);
+  el.setAttribute('data-card-style', settings.cardStyle);
+  el.setAttribute('data-accent', settings.accent);
 }
 
 export function saveSettings(settings: Settings): void {
