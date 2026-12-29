@@ -80,6 +80,19 @@ on the root URL).
   whole section hides in public view
 - **Release downloads**: per-release asset download counts on repo pages
   and an on-demand aggregate tile on the overview
+- **Watchlist** (`/gh-nexus/watchlist`): pin up to 12 accounts and see each
+  one's latest deploys, currently failing workflows, CI success, and last
+  activity in one board, read from cached snapshots with stale badges and
+  per-account / refresh-stale / refresh-all controls that state their quota
+  cost. Pin from the lookup page, recent lookups, or any dashboard header.
+  Private data only ever appears on the token owner's own card, and only
+  while the private toggle is on
+- **In-tab failure alerts**: opt-in (Settings or the watchlist) polling of
+  watched accounts every 5 minutes while the tab is visible, with a browser
+  notification on new workflow failures — or an in-app toast when
+  notifications are blocked. Deduplicated by run id, capped per poll, and
+  honest about its limit: no backend means alerts only fire while the app
+  is open
 
 ## How the data works
 
@@ -133,7 +146,10 @@ npm run preview    # serve the production build
 - Phase 5 is in: gists, starred-repo breakdown, people explorer, true
   contribution calendar (GraphQL, token mode), Dependabot security-alert
   counts, release download counts.
-- Phase 6 (planned): multi-account watchlist, in-tab workflow-failure
-  alerts (polling; no backend).
+- Phase 6 is in: multi-account watchlist and in-tab workflow-failure
+  alerts (5-minute visible-tab polling; no backend). That completes the
+  planned feature list — an embeddable README badge was considered and
+  intentionally skipped, since it would need a server and the app is
+  deliberately backend-free.
 
 Spec: [SPEC.md](SPEC.md).

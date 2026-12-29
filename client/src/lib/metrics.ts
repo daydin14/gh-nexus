@@ -1073,3 +1073,235 @@ export function shapeContributionCalendar(
     busiestDay: busiestDay && busiestDay.count > 0 ? busiestDay : null,
   };
 }
+
+/* ---------------- Phase 6: watchlist + in-tab failure alerts ---------------- */
+
+/** Max pinned accounts. Each refresh costs ~15 API calls unauthenticated,
+ * so the list stays small enough to refresh inside the 60/hr budget. */
+export const WATCHLIST_CAP = 12;
+
+/** Clean a stored watchlist: trim, drop blanks, dedupe case-insensitively, cap. */
+export function normalizeWatchlist(list: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of list) {
+    const name = raw.trim().replace(/^@/, '');
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    out.push(name);
+    if (out.length >= WATCHLIST_CAP) break;
+  }
+  return out;
+}
+
+export type WatchlistAddResult =
+  | { status: 'added'; list: string[] }
+  | { status: 'already'; list: string[] }
+  | { status: 'full'; list: string[] }
+  | { status: 'invalid'; list: string[] };
+
+export function addToWatchlist(list: string[], username: string): WatchlistAddResult {
+  const name = username.trim().replace(/^@/, '');
+  const current = normalizeWatchlist(list);
+  if (!name) return { status: 'invalid', list: current };
+  if (current.some((u) => u.toLowerCase() === name.toLowerCase())) {
+    return { status: 'already', list: current };
+  }
+  if (current.length >= WATCHLIST_CAP) return { status: 'full', list: current };
+  return { status: 'added', list: [...current, name] };
+}
+
+export function removeFromWatchlist(list: string[], username: string): string[] {
+  return normalizeWatchlist(list).filter(
+    (u) => u.toLowerCase() !== username.trim().replace(/^@/, '').toLowerCase(),
+  );
+}
+
+export function isWatched(list: string[], username: string): boolean {
+  return list.some((u) => u.toLowerCase() === username.trim().replace(/^@/, '').toLowerCase());
+}
+
+export interface WatchlistRow {
+  username: string;
+  name: string | null;
+  avatarUrl: string;
+  fetchedAt: string;
+  /** Snapshot older than the 15-minute freshness window. */
+  stale: boolean;
+  repos: number;
+  stars: number;
+  followers: number;
+  deploys30: number;
+  /** Most recent successful deploy runs, newest first (max 3). */
+  latestDeploys: WorkflowRun[];
+  /** Workflows whose latest decided run failed. */
+  failing: WorkflowStat[];
+  ciSuccess: number | null;
+  /** Latest event / run / repo push, ISO; null when no activity is loaded. */
+  lastActivityAt: string | null;
+  includesPrivate: boolean;
+}
+
+/**
+ * One watchlist card's worth of stats from a (visibility-filtered) snapshot.
+ * Private data is the caller's responsibility: pass the snapshot through
+ * applyPrivateVisibility first so public view stays public here too.
+ */
+export function watchlistRow(snap: Snapshot, now: Date, freshMs = 15 * 60 * 1000): WatchlistRow {
+  const activity = [
+    ...snap.events.map((e) => e.createdAt),
+    ...snap.runs.map((r) => r.createdAt),
+    ...snap.repos.map((r) => r.pushedAt),
+  ].filter(Boolean);
+  return {
+    username: snap.username,
+    name: snap.profile.name,
+    avatarUrl: snap.profile.avatarUrl,
+    fetchedAt: snap.fetchedAt,
+    stale: now.getTime() - Date.parse(snap.fetchedAt) >= freshMs,
+    repos: snap.repos.length,
+    stars: totalStars(snap.repos),
+    followers: snap.profile.followers,
+    deploys30: deploysInLastDays(snap.runs, 30, now),
+    latestDeploys: successfulDeploys(snap.runs)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .slice(0, 3),
+    failing: currentlyFailing(workflowStats(snap.runs)),
+    ciSuccess: ciSuccessRate(snap.runs),
+    lastActivityAt: activity.length
+      ? activity.reduce((a, b) => (Date.parse(a) >= Date.parse(b) ? a : b))
+      : null,
+    includesPrivate: Boolean(snap.includesPrivate),
+  };
+}
+
+/** Failing accounts first, then most recent activity. */
+export function sortWatchlistRows(rows: WatchlistRow[]): WatchlistRow[] {
+  return [...rows].sort((a, b) => {
+    if ((b.failing.length > 0) !== (a.failing.length > 0)) {
+      return b.failing.length - a.failing.length;
+    }
+    const at = a.lastActivityAt ? Date.parse(a.lastActivityAt) : 0;
+    const bt = b.lastActivityAt ? Date.parse(b.lastActivityAt) : 0;
+    return bt - at || a.username.localeCompare(b.username);
+  });
+}
+
+export interface WatchlistSummary {
+  accounts: number;
+  accountsFailing: number;
+  failingWorkflows: number;
+  deploys30: number;
+  staleAccounts: number;
+}
+
+export function watchlistSummary(rows: WatchlistRow[]): WatchlistSummary {
+  return {
+    accounts: rows.length,
+    accountsFailing: rows.filter((r) => r.failing.length > 0).length,
+    failingWorkflows: rows.reduce((s, r) => s + r.failing.length, 0),
+    deploys30: rows.reduce((s, r) => s + r.deploys30, 0),
+    staleAccounts: rows.filter((r) => r.stale).length,
+  };
+}
+
+/* ---- In-tab failure alerts ---- */
+
+/** Conservative poll cadence while the tab is visible. */
+export const ALERT_POLL_INTERVAL_MS = 5 * 60 * 1000;
+/** Never alert on failures older than this, however long the tab was away. */
+export const ALERT_RECENCY_MS = 24 * 60 * 60 * 1000;
+/** Cap on persisted seen run ids (oldest dropped first). */
+export const SEEN_FAILURE_CAP = 500;
+/** Max individual alerts per poll; the rest collapse into one summary. */
+export const ALERTS_PER_POLL_CAP = 5;
+
+export interface FailureAlert {
+  runId: number;
+  username: string;
+  repo: string;
+  workflowName: string;
+  createdAt: string;
+  htmlUrl: string;
+}
+
+/** All failed runs across snapshots, newest first. Snapshots must already
+ * be visibility-filtered so private failures never alert in public view. */
+export function failureAlerts(snapshots: Snapshot[]): FailureAlert[] {
+  const out: FailureAlert[] = [];
+  for (const snap of snapshots) {
+    for (const run of snap.runs) {
+      if (run.conclusion !== 'failure') continue;
+      out.push({
+        runId: run.id,
+        username: snap.username,
+        repo: run.repo,
+        workflowName: run.workflowName,
+        createdAt: run.createdAt,
+        htmlUrl: run.htmlUrl,
+      });
+    }
+  }
+  return out.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+}
+
+/**
+ * Failures worth alerting on: not seen before, and created at/after
+ * `sinceMs` (the last check, minus a small grace the caller adds) and
+ * within the recency window. Dedupe is by run id — GitHub run ids are
+ * globally unique, so accounts can't collide.
+ */
+export function newFailures(
+  snapshots: Snapshot[],
+  seenIds: Iterable<number>,
+  sinceMs: number,
+  now: Date,
+): FailureAlert[] {
+  const seen = new Set(seenIds);
+  const floor = Math.max(sinceMs, now.getTime() - ALERT_RECENCY_MS);
+  return failureAlerts(snapshots).filter(
+    (a) => !seen.has(a.runId) && Date.parse(a.createdAt) >= floor,
+  );
+}
+
+/** Merge newly observed failure ids into the seen list, capped. */
+export function mergeSeenFailureIds(
+  seenIds: number[],
+  observedIds: Iterable<number>,
+  cap = SEEN_FAILURE_CAP,
+): number[] {
+  const merged = [...seenIds];
+  const have = new Set(merged);
+  for (const id of observedIds) {
+    if (!have.has(id)) {
+      have.add(id);
+      merged.push(id);
+    }
+  }
+  return merged.length > cap ? merged.slice(merged.length - cap) : merged;
+}
+
+export interface PollGate {
+  enabled: boolean;
+  documentHidden: boolean;
+  watchlistCount: number;
+  /** Epoch ms of the last completed check; null = never checked. */
+  lastCheckedMs: number | null;
+  nowMs: number;
+  intervalMs?: number;
+  /** A poll/refresh is already in flight. */
+  busy?: boolean;
+}
+
+/**
+ * Poll gating: alerts only fire while the app is open and visible, at most
+ * once per interval, and only when there is something to watch. A tab that
+ * was hidden simply checks on return if the interval has elapsed.
+ */
+export function shouldPoll(gate: PollGate): boolean {
+  if (!gate.enabled || gate.documentHidden || gate.busy) return false;
+  if (gate.watchlistCount <= 0) return false;
+  if (gate.lastCheckedMs === null) return true;
+  const interval = gate.intervalMs ?? ALERT_POLL_INTERVAL_MS;
+  return gate.nowMs - gate.lastCheckedMs >= interval;
+}

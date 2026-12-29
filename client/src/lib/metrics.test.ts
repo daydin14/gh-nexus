@@ -45,6 +45,19 @@ import {
   shapeContributionCalendar,
   splitPeople,
   worstSeverity,
+  addToWatchlist,
+  ALERT_POLL_INTERVAL_MS,
+  failureAlerts,
+  isWatched,
+  mergeSeenFailureIds,
+  newFailures,
+  normalizeWatchlist,
+  removeFromWatchlist,
+  shouldPoll,
+  sortWatchlistRows,
+  WATCHLIST_CAP,
+  watchlistRow,
+  watchlistSummary,
 } from './metrics';
 import type {
   Deployment, GhEvent, GistItem, NotificationItem, Person, PrItem, Repo,
@@ -800,5 +813,148 @@ describe('gists + private filtering', () => {
     const rows = [{ repo: 'a' }, { repo: 'Secret' }];
     expect(filterRepoRows(rows, new Set(['secret']))).toEqual([{ repo: 'a' }]);
     expect(filterRepoRows(rows, new Set())).toEqual(rows);
+  });
+});
+
+/* ---------------- Phase 6: watchlist + failure alerts ---------------- */
+
+describe('watchlist list management', () => {
+  it('normalizes: trims, strips @, dedupes case-insensitively, caps', () => {
+    expect(normalizeWatchlist([' @Octocat ', 'octocat', '', 'hubot']))
+      .toEqual(['Octocat', 'hubot']);
+    const many = Array.from({ length: WATCHLIST_CAP + 5 }, (_, i) => `user${i}`);
+    expect(normalizeWatchlist(many)).toHaveLength(WATCHLIST_CAP);
+  });
+  it('adds, rejects duplicates and overflow', () => {
+    expect(addToWatchlist([], 'octocat')).toEqual({ status: 'added', list: ['octocat'] });
+    expect(addToWatchlist(['octocat'], '@OCTOCAT').status).toBe('already');
+    expect(addToWatchlist([], '  ').status).toBe('invalid');
+    const full = Array.from({ length: WATCHLIST_CAP }, (_, i) => `user${i}`);
+    expect(addToWatchlist(full, 'onemore').status).toBe('full');
+  });
+  it('removes and checks membership case-insensitively', () => {
+    expect(removeFromWatchlist(['Octocat', 'hubot'], '@octocat')).toEqual(['hubot']);
+    expect(isWatched(['Octocat'], 'octocat')).toBe(true);
+    expect(isWatched(['Octocat'], 'hubot')).toBe(false);
+  });
+});
+
+describe('watchlistRow / summary / sort', () => {
+  const failingSnap = snapshot({
+    username: 'alice',
+    fetchedAt: '2026-12-29T11:50:00Z', // 10 min before NOW: fresh
+    repos: [repo({ name: 'site', stars: 5, pushedAt: '2026-12-28T00:00:00Z' })],
+    runs: [
+      run({ id: 1, repo: 'site', workflowName: 'Deploy', createdAt: '2026-12-29T09:00:00Z' }),
+      run({ id: 2, repo: 'site', workflowName: 'Deploy', createdAt: '2026-12-27T09:00:00Z' }),
+      run({ id: 3, repo: 'site', workflowName: 'CI', conclusion: 'failure', createdAt: '2026-12-29T10:00:00Z' }),
+      run({ id: 4, repo: 'site', workflowName: 'CI', createdAt: '2026-12-26T10:00:00Z' }),
+    ],
+    events: [{ id: 'e1', type: 'PushEvent', repo: 'alice/site', createdAt: '2026-12-29T10:30:00Z' }],
+  });
+  const quietSnap = snapshot({
+    username: 'bob',
+    fetchedAt: '2026-12-29T10:00:00Z', // 2h before NOW: stale
+    repos: [repo({ name: 'lib', pushedAt: '2026-12-20T00:00:00Z' })],
+    runs: [run({ id: 9, repo: 'lib', workflowName: 'CI', createdAt: '2026-12-20T10:00:00Z' })],
+    events: [],
+  });
+
+  it('aggregates deploys, failing workflows, CI, activity, staleness', () => {
+    const row = watchlistRow(failingSnap, NOW);
+    expect(row.stale).toBe(false);
+    expect(row.deploys30).toBe(2);
+    expect(row.latestDeploys.map((d) => d.id)).toEqual([1, 2]);
+    expect(row.failing.map((f) => f.workflowName)).toEqual(['CI']);
+    expect(row.ciSuccess).toBe(75);
+    expect(row.lastActivityAt).toBe('2026-12-29T10:30:00Z');
+    expect(watchlistRow(quietSnap, NOW).stale).toBe(true);
+    expect(watchlistRow(quietSnap, NOW).failing).toEqual([]);
+  });
+  it('sorts failing accounts first and summarizes', () => {
+    const rows = sortWatchlistRows([
+      watchlistRow(quietSnap, NOW),
+      watchlistRow(failingSnap, NOW),
+    ]);
+    expect(rows.map((r) => r.username)).toEqual(['alice', 'bob']);
+    expect(watchlistSummary(rows)).toEqual({
+      accounts: 2, accountsFailing: 1, failingWorkflows: 1, deploys30: 2, staleAccounts: 1,
+    });
+  });
+  it('respects public view when the snapshot is visibility-filtered first', () => {
+    const snap = snapshot({
+      username: 'alice',
+      repos: [
+        repo({ id: 1, name: 'pub', fullName: 'alice/pub' }),
+        repo({ id: 2, name: 'secret', fullName: 'alice/secret', private: true }),
+      ],
+      runs: [
+        run({ id: 1, repo: 'secret', workflowName: 'CI', conclusion: 'failure' }),
+        run({ id: 2, repo: 'pub', workflowName: 'Deploy' }),
+      ],
+    });
+    const publicRow = watchlistRow(applyPrivateVisibility(snap, false), NOW);
+    expect(publicRow.repos).toBe(1);
+    expect(publicRow.failing).toEqual([]);
+    expect(publicRow.includesPrivate).toBe(false);
+    const ownerRow = watchlistRow(applyPrivateVisibility(snap, true), NOW);
+    expect(ownerRow.failing).toHaveLength(1);
+  });
+});
+
+describe('failure alerts: dedupe + recency', () => {
+  const snapA = snapshot({
+    username: 'alice',
+    runs: [
+      run({ id: 101, repo: 'site', workflowName: 'CI', conclusion: 'failure', createdAt: '2026-12-29T11:30:00Z' }),
+      run({ id: 102, repo: 'site', workflowName: 'CI', conclusion: 'failure', createdAt: '2026-12-29T08:00:00Z' }),
+      run({ id: 103, repo: 'site', workflowName: 'CI', createdAt: '2026-12-29T11:45:00Z' }),
+    ],
+  });
+  const snapB = snapshot({
+    username: 'bob',
+    runs: [
+      run({ id: 201, repo: 'lib', workflowName: 'Tests', conclusion: 'failure', createdAt: '2026-12-20T10:00:00Z' }),
+    ],
+  });
+
+  it('collects failures across accounts, newest first', () => {
+    expect(failureAlerts([snapA, snapB]).map((a) => a.runId)).toEqual([101, 102, 201]);
+  });
+  it('alerts only on unseen failures since the last check', () => {
+    const since = Date.parse('2026-12-29T11:00:00Z');
+    expect(newFailures([snapA, snapB], [], since, NOW).map((a) => a.runId)).toEqual([101]);
+    expect(newFailures([snapA, snapB], [101], since, NOW)).toEqual([]);
+  });
+  it('never alerts on failures older than the 24h recency window', () => {
+    // Last check was long ago (tab closed for days): only recent failures alert.
+    const since = Date.parse('2026-12-01T00:00:00Z');
+    expect(newFailures([snapA, snapB], [], since, NOW).map((a) => a.runId))
+      .toEqual([101, 102]);
+  });
+  it('merges seen ids without duplicates and caps the list', () => {
+    expect(mergeSeenFailureIds([1, 2], [2, 3, 3])).toEqual([1, 2, 3]);
+    expect(mergeSeenFailureIds([1, 2, 3], [4], 3)).toEqual([2, 3, 4]);
+  });
+});
+
+describe('shouldPoll gating', () => {
+  const base = {
+    enabled: true,
+    documentHidden: false,
+    watchlistCount: 2,
+    lastCheckedMs: NOW.getTime() - ALERT_POLL_INTERVAL_MS,
+    nowMs: NOW.getTime(),
+  };
+  it('polls when enabled, visible, watching, and interval elapsed', () => {
+    expect(shouldPoll(base)).toBe(true);
+    expect(shouldPoll({ ...base, lastCheckedMs: null })).toBe(true);
+  });
+  it('pauses when disabled, hidden, empty, busy, or too soon', () => {
+    expect(shouldPoll({ ...base, enabled: false })).toBe(false);
+    expect(shouldPoll({ ...base, documentHidden: true })).toBe(false);
+    expect(shouldPoll({ ...base, watchlistCount: 0 })).toBe(false);
+    expect(shouldPoll({ ...base, busy: true })).toBe(false);
+    expect(shouldPoll({ ...base, lastCheckedMs: NOW.getTime() - 60_000 })).toBe(false);
   });
 });

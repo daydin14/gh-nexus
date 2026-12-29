@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import WatchButton from '../components/WatchButton';
 import { useStore } from '../stores/store';
 
 export default function LookupPage() {
   const [username, setUsername] = useState('');
   const recents = useStore((s) => s.recents);
+  const watchlist = useStore((s) => s.watchlist);
   const navigate = useNavigate();
 
   const go = (name: string) => {
@@ -42,6 +44,12 @@ export default function LookupPage() {
         <button type="submit" className="btn btn-primary" disabled={!username.trim()}>
           Look up
         </button>
+        {username.trim() && (
+          <WatchButton
+            username={username.trim().replace(/^@/, '')}
+            className="btn btn-outline"
+          />
+        )}
       </form>
 
       <p className="mt-4 text-sm text-base-content/60">
@@ -49,17 +57,40 @@ export default function LookupPage() {
         <Link to="/compare" className="link link-hover font-medium">
           compare two users side by side
         </Link>
+        , or open your{' '}
+        <Link to="/watchlist" className="link link-hover font-medium">
+          watchlist
+        </Link>
         .
       </p>
+
+      {watchlist.length > 0 && (
+        <div className="mt-6">
+          <p className="text-sm text-base-content/60">📌 Watchlist</p>
+          <div className="mt-2 flex flex-wrap justify-center gap-2">
+            {watchlist.map((name) => (
+              <span key={name} className="inline-flex items-center gap-1">
+                <button className="btn btn-sm btn-primary" onClick={() => go(name)}>
+                  {name}
+                </button>
+                <WatchButton username={name} className="btn btn-sm btn-ghost" />
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {recents.length > 0 && (
         <div className="mt-6">
           <p className="text-sm text-base-content/60">Recent lookups</p>
           <div className="mt-2 flex flex-wrap justify-center gap-2">
             {recents.map((name) => (
-              <button key={name} className="btn btn-sm btn-outline" onClick={() => go(name)}>
-                {name}
-              </button>
+              <span key={name} className="inline-flex items-center gap-1">
+                <button className="btn btn-sm btn-outline" onClick={() => go(name)}>
+                  {name}
+                </button>
+                <WatchButton username={name} className="btn btn-sm btn-ghost" />
+              </span>
             ))}
           </div>
         </div>

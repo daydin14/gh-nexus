@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import AlertsToggle from '../components/AlertsToggle';
 import { cachedUsernames, clearSnapshots, THEMES } from '../lib/storage';
 import { useStore } from '../stores/store';
 
@@ -201,6 +203,18 @@ export default function SettingsPage() {
 
       <section className="card mt-4 bg-base-200 shadow-sm">
         <div className="card-body gap-3 p-5">
+          <h2 className="card-title text-lg">Watchlist &amp; failure alerts</h2>
+          <p className="text-sm text-base-content/70">
+            Pin accounts on the{' '}
+            <Link to="/watchlist" className="link link-hover font-medium">watchlist</Link>{' '}
+            to see their latest deploys and failing workflows in one place.
+          </p>
+          <AlertsToggle />
+        </div>
+      </section>
+
+      <section className="card mt-4 bg-base-200 shadow-sm">
+        <div className="card-body gap-3 p-5">
           <h2 className="card-title text-lg">Theme</h2>
           <div className="flex flex-wrap gap-2">
             {THEMES.map((theme) => (
@@ -260,7 +274,8 @@ export default function SettingsPage() {
           </div>
           <p className="text-xs text-base-content/50">
             “Clear all local data” removes the saved token, theme choice,
-            recent lookups, and every cached snapshot/bundle from this browser.
+            recent lookups, the watchlist, alert settings, and every cached
+            snapshot/bundle from this browser.
           </p>
         </div>
       </section>
