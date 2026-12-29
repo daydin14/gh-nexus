@@ -1,4 +1,5 @@
 import { useStore } from '../stores/store';
+import { StatusChip } from './ui';
 
 /**
  * Eye toggle for private repositories. Only meaningful when the snapshot
@@ -12,9 +13,11 @@ export default function PrivateToggle({ hasPrivate }: { hasPrivate: boolean }) {
   return (
     <span className="flex items-center gap-2">
       {!showPrivate && (
-        <span className="badge badge-warning badge-sm" title="Private repositories are hidden everywhere: charts, KPIs, boards, and exports">
-          Public view
-        </span>
+        <StatusChip
+          tone="warning"
+          label="Public view"
+          title="Private repositories are hidden everywhere: charts, KPIs, boards, and exports"
+        />
       )}
       <button
         className="btn btn-sm btn-outline"
