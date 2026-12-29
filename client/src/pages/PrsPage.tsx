@@ -1,20 +1,11 @@
 import { useEffect, useMemo } from 'react';
 import UserShell, { fmtAgo } from '../components/UserShell';
 import { EmptyState, KpiSkeletonRow, TableSkeleton } from '../components/placeholders';
-import { aggregatePrStats, filterPrItems, privateRepoNames } from '../lib/metrics';
+import { aggregatePrStats, filterPrItems, privateRepoNames, weeklyCounts } from '../lib/metrics';
+import { KpiTile, StatusChip } from '../components/ui';
 import { exportPrsCsv } from '../lib/storage';
 import type { Snapshot } from '../lib/types';
 import { useStore } from '../stores/store';
-
-function Kpi({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return (
-    <div className="stat rounded-box bg-base-200 shadow-sm">
-      <div className="stat-title">{label}</div>
-      <div className="stat-value text-2xl sm:text-3xl">{value}</div>
-      {sub && <div className="stat-desc">{sub}</div>}
-    </div>
-  );
-}
 
 function fmtHours(h: number | null): string {
   if (h === null) return '—';
@@ -77,14 +68,17 @@ function PrBoard({ snap, username }: { snap: Snapshot; username: string }) {
       ) : (
         <>
           <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-            <Kpi label="Authored PRs" value={String(bundle.totalCount)}
+            <KpiTile icon="🔀" label="Authored PRs" value={String(bundle.totalCount)}
                  sub={bundle.totalCount > stats.total ? `stats from latest ${stats.total}` : undefined} />
-            <Kpi label="Merged" value={String(stats.merged)} />
-            <Kpi label="Open" value={String(stats.open)} />
-            <Kpi label="Merge rate" value={stats.mergeRate === null ? '—' : `${stats.mergeRate}%`}
+            <KpiTile icon="🟣" label="Merged" value={String(stats.merged)}
+                 sub="merged per week, 12 wks"
+                 spark={weeklyCounts(bundle.items.map((i) => i.mergedAt), 12, new Date())}
+                 sparkLabel="PRs merged per week, last 12 weeks" />
+            <KpiTile icon="🟢" label="Open" value={String(stats.open)} />
+            <KpiTile icon="🎯" label="Merge rate" value={stats.mergeRate === null ? '—' : `${stats.mergeRate}%`}
                  sub="of decided PRs" />
-            <Kpi label="Median time to merge" value={fmtHours(stats.medianTimeToMergeHours)} />
-            <Kpi label="OSS contributions" value={String(stats.oss)}
+            <KpiTile icon="⏱️" label="Median time to merge" value={fmtHours(stats.medianTimeToMergeHours)} />
+            <KpiTile icon="🌍" label="OSS contributions" value={String(stats.oss)}
                  sub={`${stats.ossMerged} merged in others' repos`} />
           </section>
 
@@ -120,11 +114,10 @@ function PrBoard({ snap, username }: { snap: Snapshot; username: string }) {
                       </td>
                       <td className="whitespace-nowrap">{p.repoFullName}</td>
                       <td>
-                        <span className={`badge badge-sm ${
-                          p.mergedAt ? 'badge-success' : p.state === 'open' ? 'badge-info' : 'badge-ghost'
-                        }`}>
-                          {p.mergedAt ? 'merged' : p.state}
-                        </span>
+                        <StatusChip
+                          tone={p.mergedAt ? 'success' : p.state === 'open' ? 'info' : 'neutral'}
+                          label={p.mergedAt ? 'merged' : p.state}
+                        />
                       </td>
                       <td className="whitespace-nowrap">{fmtAgo(p.createdAt)}</td>
                       <td className="whitespace-nowrap">{p.mergedAt ? fmtAgo(p.mergedAt) : '—'}</td>
@@ -151,9 +144,10 @@ function PrBoard({ snap, username }: { snap: Snapshot; username: string }) {
                         {p.repoFullName}#{p.number}
                       </a>{' '}
                       — {p.title}{' '}
-                      <span className={`badge badge-sm ${p.mergedAt ? 'badge-success' : p.state === 'open' ? 'badge-info' : 'badge-ghost'}`}>
-                        {p.mergedAt ? 'merged' : p.state}
-                      </span>
+                      <StatusChip
+                        tone={p.mergedAt ? 'success' : p.state === 'open' ? 'info' : 'neutral'}
+                        label={p.mergedAt ? 'merged' : p.state}
+                      />
                     </li>
                   ))}
                 </ul>

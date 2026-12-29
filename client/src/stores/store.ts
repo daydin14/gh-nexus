@@ -22,7 +22,7 @@ import {
   saveSeenFailureIds, saveWatchlist,
   saveDeployments, saveGists, saveNotifications, savePeople, savePrBundle,
   saveReleases, saveRepoDetail, saveSettings, saveSnapshot, saveStarred,
-  saveTraffic, type Settings,
+  saveTraffic, applyAppearance, type CardStyle, type Density, type Settings,
 } from '../lib/storage';
 import type {
   AlertsBundle, BillingBundle, ContributionCalendar, DeploymentsBundle,
@@ -43,6 +43,9 @@ interface State {
   setTheme: (theme: string) => void;
   setToken: (token: string) => void;
   setShowPrivate: (show: boolean) => void;
+  setDensity: (density: Density) => void;
+  setCardStyle: (cardStyle: CardStyle) => void;
+  setAccent: (accent: string) => void;
   /* Phase 4 compare mode */
   compare: { a: Snapshot | null; b: Snapshot | null; loading: boolean; error: string | null };
   loadCompare: (a: string, b: string) => Promise<void>;
@@ -179,7 +182,28 @@ export const useStore = create<State>((set, get) => ({
   setTheme(theme) {
     const settings = { ...get().settings, theme };
     saveSettings(settings);
-    document.documentElement.setAttribute('data-theme', theme);
+    applyAppearance(settings);
+    set({ settings });
+  },
+
+  setDensity(density) {
+    const settings = { ...get().settings, density };
+    saveSettings(settings);
+    applyAppearance(settings);
+    set({ settings });
+  },
+
+  setCardStyle(cardStyle) {
+    const settings = { ...get().settings, cardStyle };
+    saveSettings(settings);
+    applyAppearance(settings);
+    set({ settings });
+  },
+
+  setAccent(accent) {
+    const settings = { ...get().settings, accent };
+    saveSettings(settings);
+    applyAppearance(settings);
     set({ settings });
   },
 
@@ -234,8 +258,10 @@ export const useStore = create<State>((set, get) => ({
 
   clearAllData() {
     clearAllLocalData();
+    const prev = get().settings;
     const settings = {
-      token: '', theme: get().settings.theme, showPrivate: true, failureAlerts: false,
+      token: '', theme: prev.theme, showPrivate: true, failureAlerts: false,
+      density: prev.density, cardStyle: prev.cardStyle, accent: prev.accent,
     };
     saveSettings(settings);
     set({

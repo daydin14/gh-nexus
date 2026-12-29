@@ -12,7 +12,7 @@ export function UserTabs({ username }: { username: string }) {
   const tab = ({ isActive }: { isActive: boolean }) =>
     `tab ${isActive ? 'tab-active font-semibold' : ''}`;
   return (
-    <div role="tablist" className="tabs tabs-bordered mt-4 flex-nowrap overflow-x-auto whitespace-nowrap">
+    <div role="tablist" className="tabs tabs-bordered min-w-0 flex-1 flex-nowrap overflow-x-auto whitespace-nowrap">
       <NavLink end to={`/u/${username}`} className={tab}>Overview</NavLink>
       <NavLink to={`/u/${username}/actions`} className={tab}>Actions</NavLink>
       <NavLink to={`/u/${username}/sites`} className={tab}>Deployments &amp; sites</NavLink>
@@ -87,17 +87,23 @@ export default function UserShell({
             {loading && ' · refreshing…'}
           </p>
         </div>
-        <WatchButton username={snap.username} />
-        <PrivateToggle hasPrivate={hasPrivate} />
-        <button
-          className="btn btn-sm btn-outline"
-          onClick={() => void loadUser(username, true)}
-          disabled={loading}
-        >
-          {loading ? <span className="loading loading-spinner loading-xs" /> : 'Refresh'}
-        </button>
       </header>
-      <UserTabs username={snap.username} />
+      {/* Sticky: tabs + private toggle + refresh stay pinned under the
+          navbar while long boards scroll (backdrop blur in index.css). */}
+      <div className="nx-board-bar mt-4 flex items-center gap-2">
+        <UserTabs username={snap.username} />
+        <span className="flex shrink-0 items-center gap-2 py-1">
+          <WatchButton username={snap.username} />
+          <PrivateToggle hasPrivate={hasPrivate} />
+          <button
+            className="btn btn-sm btn-outline"
+            onClick={() => void loadUser(username, true)}
+            disabled={loading}
+          >
+            {loading ? <span className="loading loading-spinner loading-xs" /> : 'Refresh'}
+          </button>
+        </span>
+      </div>
       {children(snap, snap.username)}
     </main>
   );

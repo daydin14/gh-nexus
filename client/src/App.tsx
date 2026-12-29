@@ -33,7 +33,7 @@ export default function App() {
   const isDark = !['nexus-light', 'retro', 'cupcake'].includes(theme);
 
   return (
-    <div className="flex min-h-dvh flex-col bg-base-100 text-base-content">
+    <div className="nx-app-shell flex min-h-dvh flex-col bg-base-100 text-base-content">
       <header className="navbar sticky top-0 z-10 border-b border-base-300 bg-base-100/90 backdrop-blur">
         <div className="mx-auto flex w-full max-w-6xl items-center px-2">
           <Link to="/" className="btn btn-ghost text-lg font-bold">
@@ -80,7 +80,7 @@ export default function App() {
 
       <AlertsPoller />
       <footer className="border-t border-base-300 py-4 text-center text-xs text-base-content/50">
-        gh-nexus v0.6.0 · public GitHub data, cached in your browser · no backend, no tracking
+        gh-nexus v0.6.1 · public GitHub data, cached in your browser · no backend, no tracking
       </footer>
     </div>
   );

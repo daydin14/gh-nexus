@@ -91,3 +91,307 @@ body {
     white-space: normal;
   }
 }
+
+/* =====================================================================
+   Polish 2: appearance (accent / density / card style), status chips,
+   KPI tiles, sticky board header, skeleton shimmer, focus + motion.
+   Appearance is driven by data attributes on <html> (see storage.ts
+   applyAppearance + the inline script in index.html).
+   ===================================================================== */
+
+/* ---- Accent hues -------------------------------------------------- */
+:root {
+  --nx-accent: #2f81f7;
+  --nx-accent-content: #ffffff;
+}
+html[data-accent='violet'] { --nx-accent: #a371f7; --nx-accent-content: #ffffff; }
+html[data-accent='green'] { --nx-accent: #3fb950; --nx-accent-content: #0d1117; }
+html[data-accent='teal'] { --nx-accent: #39c5cf; --nx-accent-content: #0d1117; }
+html[data-accent='amber'] { --nx-accent: #d29922; --nx-accent-content: #0d1117; }
+html[data-accent='rose'] { --nx-accent: #f778ba; --nx-accent-content: #0d1117; }
+
+/* Accent recolors primary (buttons, toggles, progress, active tabs via
+   DaisyUI vars) and links/highlights. Specificity beats the theme blocks. */
+html[data-theme][data-accent] {
+  --color-primary: var(--nx-accent);
+  --color-primary-content: var(--nx-accent-content);
+}
+a.link {
+  color: color-mix(in oklab, var(--nx-accent) 82%, var(--color-base-content));
+}
+::selection {
+  background: color-mix(in oklab, var(--nx-accent) 45%, transparent);
+}
+
+/* ---- Card styles ---------------------------------------------------- */
+/* flat: border only, no shadow. elevated: soft deep shadow (default
+   look, slightly richer than shadow-sm). glass: translucent + blur over
+   an accent-tinted backdrop. Applies to .card and KPI .stat tiles. */
+html[data-card-style='flat'] .card,
+html[data-card-style='flat'] .stat,
+html[data-card-style='flat'] .rounded-box.bg-base-200 {
+  box-shadow: none;
+  border: 1px solid var(--color-base-300);
+}
+html[data-card-style='elevated'] .card,
+html[data-card-style='elevated'] .stat,
+html[data-card-style='elevated'] .rounded-box.bg-base-200 {
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.18),
+    0 8px 24px -12px rgb(0 0 0 / 0.35);
+  border: 1px solid color-mix(in oklab, var(--color-base-300) 55%, transparent);
+}
+html[data-card-style='glass'] body {
+  background:
+    radial-gradient(60rem 30rem at 15% -10%,
+      color-mix(in oklab, var(--nx-accent) 22%, transparent), transparent 60%),
+    radial-gradient(50rem 26rem at 90% 0%,
+      color-mix(in oklab, var(--color-secondary) 18%, transparent), transparent 60%),
+    var(--color-base-100);
+  background-attachment: fixed;
+}
+html[data-card-style='glass'] .nx-app-shell {
+  background-color: transparent;
+}
+html[data-card-style='glass'] .card,
+html[data-card-style='glass'] .stat,
+html[data-card-style='glass'] .rounded-box.bg-base-200 {
+  background-color: color-mix(in oklab, var(--color-base-200) 62%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  backdrop-filter: blur(14px) saturate(1.3);
+  border: 1px solid color-mix(in oklab, var(--color-base-content) 14%, transparent);
+  box-shadow: 0 8px 32px -16px rgb(0 0 0 / 0.45);
+}
+
+/* ---- Density --------------------------------------------------------- */
+html[data-density='compact'] .card-body {
+  padding: 0.75rem;
+  gap: 0.375rem;
+}
+html[data-density='compact'] .stat {
+  padding: 0.65rem 0.85rem;
+}
+html[data-density='compact'] .stat-value {
+  font-size: 1.35rem;
+  line-height: 1.75rem;
+}
+html[data-density='compact'] .table :where(th, td) {
+  padding-block: 0.35rem;
+}
+html[data-density='compact'] .tabs .tab {
+  height: 2rem;
+  padding-inline: 0.65rem;
+}
+
+/* ---- Stat / KPI tiles: never run off -------------------------------- */
+/* Root cause of the "(this browser only)" overflow: DaisyUI stat text is
+   nowrap and grid children default to min-width:auto, so a long sub-line
+   pushed past the tile edge at in-between widths. Tiles now shrink, and
+   title/sub wrap (sub capped at two lines, full text in the title attr). */
+.stat {
+  min-width: 0;
+}
+.stat-title,
+.stat-desc {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.stat-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.stat-value {
+  overflow-wrap: anywhere;
+}
+.nx-kpi-delta {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid;
+  white-space: nowrap;
+}
+.nx-kpi-delta-up {
+  color: var(--color-success);
+  border-color: color-mix(in oklab, var(--color-success) 45%, transparent);
+  background: color-mix(in oklab, var(--color-success) 12%, transparent);
+}
+.nx-kpi-delta-down {
+  color: var(--color-error);
+  border-color: color-mix(in oklab, var(--color-error) 45%, transparent);
+  background: color-mix(in oklab, var(--color-error) 12%, transparent);
+}
+.nx-kpi-delta-flat {
+  color: color-mix(in oklab, var(--color-base-content) 60%, transparent);
+  border-color: color-mix(in oklab, var(--color-base-content) 25%, transparent);
+}
+
+/* ---- Status chips ----------------------------------------------------- */
+/* One pill everywhere CI/deploy state shows: status dot (pulsing while
+   in progress), tinted background, colored border, monospace duration. */
+.nx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  max-width: 100%;
+  padding: 0.14rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  text-decoration: none;
+}
+a.nx-chip:hover {
+  filter: brightness(1.15);
+}
+.nx-chip-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+.nx-chip-dot-pulse {
+  animation: nx-chip-pulse 1.4s ease-in-out infinite;
+}
+@keyframes nx-chip-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.78); }
+}
+.nx-chip-meta {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 500;
+  opacity: 0.8;
+}
+.nx-chip-success {
+  color: var(--color-success);
+  border-color: color-mix(in oklab, var(--color-success) 50%, transparent);
+  background: color-mix(in oklab, var(--color-success) 13%, transparent);
+}
+.nx-chip-error {
+  color: var(--color-error);
+  border-color: color-mix(in oklab, var(--color-error) 50%, transparent);
+  background: color-mix(in oklab, var(--color-error) 13%, transparent);
+}
+.nx-chip-warning {
+  color: var(--color-warning);
+  border-color: color-mix(in oklab, var(--color-warning) 55%, transparent);
+  background: color-mix(in oklab, var(--color-warning) 13%, transparent);
+}
+.nx-chip-info {
+  color: var(--color-info);
+  border-color: color-mix(in oklab, var(--color-info) 50%, transparent);
+  background: color-mix(in oklab, var(--color-info) 13%, transparent);
+}
+.nx-chip-neutral {
+  color: color-mix(in oklab, var(--color-base-content) 65%, transparent);
+  border-color: color-mix(in oklab, var(--color-base-content) 28%, transparent);
+  background: color-mix(in oklab, var(--color-base-content) 7%, transparent);
+}
+
+/* ---- Sticky board header ---------------------------------------------- */
+/* Sits under the app navbar (h-16). Tabs scroll horizontally on mobile;
+   private toggle + refresh stay reachable. */
+.nx-board-bar {
+  position: sticky;
+  top: 4rem;
+  z-index: 9;
+  margin-inline: -1rem;
+  padding-inline: 1rem;
+  background: color-mix(in oklab, var(--color-base-100) 86%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid color-mix(in oklab, var(--color-base-300) 70%, transparent);
+}
+.nx-board-bar .tabs {
+  margin-top: 0;
+  border-bottom: none;
+}
+
+/* ---- Repo cards -------------------------------------------------------- */
+.nx-repo-card {
+  transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+.nx-repo-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in oklab, var(--nx-accent) 45%, transparent);
+}
+
+/* ---- Skeleton shimmer --------------------------------------------------- */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+}
+.skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 25%,
+    color-mix(in oklab, var(--color-base-content) 10%, transparent) 50%,
+    transparent 75%
+  );
+  transform: translateX(-100%);
+  animation: nx-shimmer 1.6s ease-in-out infinite;
+}
+@keyframes nx-shimmer {
+  to { transform: translateX(100%); }
+}
+
+/* ---- Heatmap / contribution calendar ------------------------------------ */
+.nx-heat-cell {
+  border-radius: 3px;
+  transition: transform 100ms ease;
+}
+.nx-heat-cell:hover {
+  transform: scale(1.35);
+  outline: 1px solid color-mix(in oklab, var(--color-base-content) 45%, transparent);
+  outline-offset: 0;
+}
+/* Themed tooltip (replaces the native title bubble for heat cells). */
+.nx-heat-wrap {
+  position: relative;
+}
+.nx-heat-tip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  padding: 0.3rem 0.55rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--color-base-300);
+  background: var(--color-base-200);
+  color: var(--color-base-content);
+  font-size: 0.72rem;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px -8px rgb(0 0 0 / 0.5);
+  pointer-events: none;
+}
+
+/* ---- Focus + motion ------------------------------------------------------ */
+:focus-visible {
+  outline: 2px solid var(--nx-accent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nx-chip-dot-pulse,
+  .skeleton::after {
+    animation: none;
+  }
+  .nx-repo-card,
+  .nx-heat-cell {
+    transition: none;
+  }
+  .nx-repo-card:hover,
+  .nx-heat-cell:hover {
+    transform: none;
+  }
+}

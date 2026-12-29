@@ -8,6 +8,7 @@ import {
   WATCHLIST_CAP, watchlistRow, watchlistSummary,
 } from '../lib/metrics';
 import { useStore } from '../stores/store';
+import { KpiTile, StatusChip } from '../components/ui';
 
 export default function WatchlistPage() {
   const {
@@ -154,11 +155,7 @@ export default function WatchlistPage() {
                   ? 'own private data included'
                   : 'private repos excluded'],
             ].map(([label, value, sub]) => (
-              <div key={label} className="rounded-box bg-base-200 p-4 shadow-sm">
-                <p className="text-xs uppercase tracking-wide text-base-content/50">{label}</p>
-                <p className="mt-1 text-2xl font-bold">{value}</p>
-                <p className="text-xs text-base-content/50">{sub}</p>
-              </div>
+              <KpiTile key={label} label={label} value={value} sub={sub} />
             ))}
           </section>
 
@@ -191,8 +188,8 @@ export default function WatchlistPage() {
                                 synced {new Date(row.fetchedAt).toLocaleString()}
                               </span>
                               {row.stale
-                                ? <span className="badge badge-warning badge-xs">stale</span>
-                                : <span className="badge badge-success badge-xs">fresh</span>}
+                                ? <StatusChip tone="warning" label="stale" />
+                                : <StatusChip tone="success" label="fresh" />}
                               {row.includesPrivate && settings.showPrivate && (
                                 <span className="badge badge-outline badge-xs">incl. private</span>
                               )}
@@ -246,9 +243,9 @@ export default function WatchlistPage() {
 
                         {row.failing.length > 0 ? (
                           <div className="rounded-box bg-error/10 p-2 text-sm">
-                            <p className="font-semibold text-error">
-                              ❌ {row.failing.length} failing workflow
-                              {row.failing.length === 1 ? '' : 's'}
+                            <p className="flex items-center gap-2 font-semibold text-error">
+                              <StatusChip tone="error" label={`${row.failing.length} failing`} />
+                              workflow{row.failing.length === 1 ? '' : 's'}
                             </p>
                             <ul className="mt-1 space-y-0.5">
                               {row.failing.slice(0, 4).map((f) => (

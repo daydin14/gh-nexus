@@ -4,9 +4,11 @@ import { SuccessTrendChart } from '../components/charts';
 import UserShell, { fmtAgo, fmtDuration } from '../components/UserShell';
 import { EmptyState } from '../components/placeholders';
 import {
-  ciSuccessRate, currentlyFailing, medianDurationSec, successTrend,
-  tokenOwnerMatches, workflowStats, workflowTimingTotals, type WorkflowStat,
+  ciRateDelta, ciRateSparkline, ciSuccessRate, currentlyFailing,
+  medianDurationSec, successTrend, tokenOwnerMatches, workflowStats,
+  workflowTimingTotals, type WorkflowStat,
 } from '../lib/metrics';
+import { KpiTile, StatusChip } from '../components/ui';
 import { useStore } from '../stores/store';
 import { exportRunsCsv } from '../lib/storage';
 import type { Snapshot } from '../lib/types';
@@ -29,15 +31,19 @@ function StatRow({ s, username }: { s: WorkflowStat; username: string }) {
       </td>
       <td>{fmtDuration(s.medianDurationSec)}<div className="text-xs text-base-content/50">p95 {fmtDuration(s.p95DurationSec)}</div></td>
       <td>
-        {s.latestRunUrl ? (
-          <a href={s.latestRunUrl} target="_blank" rel="noreferrer"
-             className={`badge badge-sm ${s.latestConclusion === 'success' ? 'badge-success' : s.latestConclusion === 'failure' ? 'badge-error' : 'badge-warning'}`}>
-            {s.latestConclusion}
-          </a>
+        {s.latestConclusion ? (
+          <StatusChip
+            tone={s.latestConclusion === 'success' ? 'success'
+              : s.latestConclusion === 'failure' ? 'error' : 'warning'}
+            label={s.latestConclusion}
+            meta={fmtDuration(s.medianDurationSec) === '—' ? undefined : `~${fmtDuration(s.medianDurationSec)}`}
+            href={s.latestRunUrl ?? undefined}
+            title={`Latest run ${fmtAgo(s.latestRunAt)}`}
+          />
         ) : '—'}
         <div className="text-xs text-base-content/50">{fmtAgo(s.latestRunAt)}</div>
       </td>
-      <td>{s.flaky ? <span className="badge badge-warning badge-sm" title={`${s.flips} outcome flips`}>flaky · {s.flips} flips</span> : '—'}</td>
+      <td>{s.flaky ? <StatusChip tone="warning" label="flaky" meta={`${s.flips} flips`} title={`${s.flips} outcome flips`} /> : '—'}</td>
     </tr>
   );
 }
@@ -75,28 +81,25 @@ function ActionsBoard({ snap, username }: { snap: Snapshot; username: string }) 
   return (
     <>
       <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <div className="stat rounded-box bg-base-200 shadow-sm">
-          <div className="stat-title">Workflows tracked</div>
-          <div className="stat-value text-2xl sm:text-3xl">{stats.length}</div>
-          <div className="stat-desc">across {snap.runRepos.length} repos</div>
-        </div>
-        <div className="stat rounded-box bg-base-200 shadow-sm">
-          <div className="stat-title">Overall success</div>
-          <div className="stat-value text-2xl sm:text-3xl">{rate === null ? '—' : `${rate}%`}</div>
-          <div className="stat-desc">{snap.runs.length} runs loaded</div>
-        </div>
-        <div className="stat rounded-box bg-base-200 shadow-sm">
-          <div className="stat-title">Currently failing</div>
-          <div className={`stat-value text-2xl sm:text-3xl ${failing.length ? 'text-error' : 'text-success'}`}>
-            {failing.length}
-          </div>
-          <div className="stat-desc">latest run failed</div>
-        </div>
-        <div className="stat rounded-box bg-base-200 shadow-sm">
-          <div className="stat-title">Median run</div>
-          <div className="stat-value text-2xl sm:text-3xl">{fmtDuration(medianDurationSec(snap.runs))}</div>
-          <div className="stat-desc">{flaky.length} flaky workflow{flaky.length === 1 ? '' : 's'}</div>
-        </div>
+        <KpiTile icon="⚙️" label="Workflows tracked" value={String(stats.length)}
+                 sub={`across ${snap.runRepos.length} repos`} />
+        <KpiTile icon="✅" label="Overall success" value={rate === null ? '—' : `${rate}%`}
+                 sub={`${snap.runs.length} runs loaded`}
+                 spark={ciRateSparkline(snap.runs, 12, now)}
+                 sparkLabel="CI success % per week, last 12 weeks"
+                 delta={(() => {
+                   const d = ciRateDelta(snap.runs, 30, now);
+                   return d ? {
+                     text: `${d.deltaPp >= 0 ? '+' : ''}${d.deltaPp}pp`,
+                     direction: d.deltaPp > 0 ? 'up' as const : d.deltaPp < 0 ? 'down' as const : 'flat' as const,
+                     title: `vs previous 30 days (${d.previous}% success)`,
+                   } : undefined;
+                 })()} />
+        <KpiTile icon="🔴" label="Currently failing" value={String(failing.length)}
+                 valueClassName={failing.length ? 'text-error' : 'text-success'}
+                 sub="latest run failed" />
+        <KpiTile icon="⏱️" label="Median run" value={fmtDuration(medianDurationSec(snap.runs))}
+                 sub={`${flaky.length} flaky workflow${flaky.length === 1 ? '' : 's'}`} />
       </section>
 
       <section className="card mt-6 bg-base-200 shadow-sm">
@@ -167,12 +170,13 @@ function ActionsBoard({ snap, username }: { snap: Snapshot; username: string }) 
             <h2 className="card-title text-base">🔴 Currently failing</h2>
             <ul className="space-y-1 text-sm">
               {failing.map((s) => (
-                <li key={`${s.repo}-${s.workflowName}`}>
+                <li key={`${s.repo}-${s.workflowName}`} className="flex flex-wrap items-center gap-2">
+                  <StatusChip tone="error" label="failure" href={s.latestRunUrl ?? undefined}
+                              title="View the failing run" />
                   <Link to={`/u/${username}/r/${s.repo}`} className="link link-hover font-medium">{s.repo}</Link>
-                  {' — '}{s.workflowName}, failed {fmtAgo(s.latestRunAt)}{' '}
-                  {s.latestRunUrl && (
-                    <a href={s.latestRunUrl} target="_blank" rel="noreferrer" className="link link-hover">view run ↗</a>
-                  )}
+                  <span className="min-w-0 text-base-content/70">
+                    {s.workflowName}, failed {fmtAgo(s.latestRunAt)}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -208,7 +212,7 @@ function ActionsBoard({ snap, username }: { snap: Snapshot; username: string }) 
                 {flaky.map((s) => (
                   <li key={`${s.repo}-${s.workflowName}`} className="flex justify-between gap-2">
                     <span className="min-w-0 truncate">{s.repo} · {s.workflowName}</span>
-                    <span className="badge badge-warning badge-sm">{s.flips} flips · {s.successRate}%</span>
+                    <StatusChip tone="warning" label={`${s.flips} flips`} meta={`${s.successRate}%`} />
                   </li>
                 ))}
               </ul>

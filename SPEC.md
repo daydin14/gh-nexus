@@ -5,11 +5,16 @@ metrics across their repositories, GitHub Pages sites, Actions runs, and
 deployments. No login, no backend. Optional personal access token unlocks
 private repos, traffic, and a 5,000/hr rate limit.
 
-Status: Phases 1–5 + polish merged + live 2026-12-29
-(https://daydin14.github.io/gh-nexus/, v0.5.0). Phase 6 v0.6.0 built
-locally 2026-12-29 — awaiting branch/PR + deploy. That completes the
-planned feature list (13 of 14 proposed features; an embeddable README
-badge was intentionally skipped to keep the app backend-free).
+Status: Phases 1–6 + polish merged + live 2026-12-29
+(https://daydin14.github.io/gh-nexus/, v0.6.0). Polish round 2 v0.6.1
+built locally 2026-12-29 — awaiting branch/PR + deploy: appearance
+settings (density/card style/accent, persisted, instant preview), KPI
+sparklines + period deltas, unified CI/deploy status chips, health-score
+rings, sticky board header, skeleton shimmer, focus/reduced-motion
+polish, themed heatmap tooltips, and a stat sub-line overflow fix. That
+completes the planned feature list (13 of 14 proposed features; an
+embeddable README badge was intentionally skipped to keep the app
+backend-free).
 Decisions locked by David 2026-12-29: name **gh-nexus**, repo
 https://github.com/daydin14/gh-nexus (created by David), username-first with
 optional token field in Phase 1, **Recharts**, **PWA**, **blank lookup**
