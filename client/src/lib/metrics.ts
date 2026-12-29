@@ -1,4 +1,7 @@
-import type { Deployment, GhEvent, PrItem, Repo, Snapshot, WorkflowRun } from './types';
+import type {
+  BillingSummary, Deployment, GhEvent, NotificationItem, PrItem, Repo,
+  RepoTraffic, Snapshot, WorkflowRun,
+} from './types';
 
 /**
  * Pure metric functions over a Snapshot. Every formula here is shown in the
@@ -463,4 +466,112 @@ export function aggregatePrStats(items: PrItem[], username: string): PrStats {
     ossMerged: mergedItems.filter(isOss).length,
     ownRepo: items.filter((p) => !isOss(p)).length,
   };
+}
+
+/* ---------------- Phase 3: token power-ups ---------------- */
+
+/** Case-insensitive token-owner vs looked-up-user match. */
+export function tokenOwnerMatches(owner: string | null | undefined, username: string): boolean {
+  return Boolean(owner) && (owner as string).toLowerCase() === username.toLowerCase();
+}
+
+/**
+ * Merge public repos with the token owner's repos (which include private
+ * ones). Dedupe by repo id — the owner listing wins, since it carries the
+ * private flag and fresher fields. Sorted most-recently-pushed first.
+ */
+export function mergeRepos(publicRepos: Repo[], ownerRepos: Repo[]): Repo[] {
+  const byId = new Map<number, Repo>();
+  for (const r of publicRepos) byId.set(r.id, r);
+  for (const r of ownerRepos) byId.set(r.id, r);
+  return [...byId.values()].sort((a, b) => Date.parse(b.pushedAt) - Date.parse(a.pushedAt));
+}
+
+export interface TrafficAggregate {
+  totalViews: number;
+  totalViewUniques: number;
+  totalClones: number;
+  totalCloneUniques: number;
+  reposWithTraffic: number;
+  topByViews: { repo: string; views: number; uniques: number }[];
+}
+
+/** Aggregate 14-day traffic across repos (errored repos excluded from totals). */
+export function aggregateTraffic(repos: RepoTraffic[], topN = 5): TrafficAggregate {
+  const ok = repos.filter((r) => !r.error);
+  return {
+    totalViews: ok.reduce((s, r) => s + r.views.count, 0),
+    totalViewUniques: ok.reduce((s, r) => s + r.views.uniques, 0),
+    totalClones: ok.reduce((s, r) => s + r.clones.count, 0),
+    totalCloneUniques: ok.reduce((s, r) => s + r.clones.uniques, 0),
+    reposWithTraffic: ok.length,
+    topByViews: [...ok]
+      .sort((a, b) => b.views.count - a.views.count)
+      .slice(0, topN)
+      .map((r) => ({ repo: r.repo, views: r.views.count, uniques: r.views.uniques })),
+  };
+}
+
+export interface WorkflowTiming {
+  repo: string;
+  workflowName: string;
+  runs: number;
+  totalMinutes: number;
+}
+
+/**
+ * Fallback Actions-minutes metric from loaded runs: wall-clock run minutes
+ * per workflow (not GitHub's billed minutes, which apply OS multipliers —
+ * labeled as such in the UI).
+ */
+export function workflowTimingTotals(runs: WorkflowRun[]): { totalMinutes: number; byWorkflow: WorkflowTiming[] } {
+  const map = new Map<string, WorkflowTiming>();
+  let totalSec = 0;
+  for (const r of runs) {
+    if (r.durationSec === null) continue;
+    totalSec += r.durationSec;
+    const key = `${r.repo}\n${r.workflowName}`;
+    const entry = map.get(key) ?? { repo: r.repo, workflowName: r.workflowName, runs: 0, totalMinutes: 0 };
+    entry.runs += 1;
+    entry.totalMinutes += r.durationSec / 60;
+    map.set(key, entry);
+  }
+  const byWorkflow = [...map.values()]
+    .map((e) => ({ ...e, totalMinutes: Math.round(e.totalMinutes * 10) / 10 }))
+    .sort((a, b) => b.totalMinutes - a.totalMinutes);
+  return { totalMinutes: Math.round((totalSec / 60) * 10) / 10, byWorkflow };
+}
+
+/**
+ * Parse the Actions billing response; any missing/malformed shape degrades
+ * to an unavailable summary instead of throwing (the endpoint 403/404s on
+ * many plans and token types).
+ */
+export function parseBilling(data: unknown): BillingSummary {
+  const unavailable = (note: string): BillingSummary => ({
+    available: false, totalMinutesUsed: null, includedMinutes: null,
+    totalPaidMinutesUsed: null, breakdown: [], note,
+  });
+  if (!data || typeof data !== 'object') return unavailable('Billing data was not returned by GitHub.');
+  const d = data as Record<string, unknown>;
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const total = num(d.total_minutes_used);
+  if (total === null) return unavailable('Billing data was not returned by GitHub for this account/token.');
+  const breakdownRaw = (d.minutes_used_breakdown ?? {}) as Record<string, unknown>;
+  const breakdown = Object.entries(breakdownRaw)
+    .filter(([, v]) => typeof v === 'number')
+    .map(([product, minutes]) => ({ product, minutes: minutes as number }))
+    .sort((a, b) => b.minutes - a.minutes);
+  return {
+    available: true,
+    totalMinutesUsed: total,
+    includedMinutes: num(d.included_minutes),
+    totalPaidMinutesUsed: num(d.total_paid_minutes_used),
+    breakdown,
+    note: 'Current billing period, per GitHub.',
+  };
+}
+
+export function unreadCount(items: NotificationItem[]): number {
+  return items.filter((n) => n.unread).length;
 }
