@@ -33,10 +33,22 @@ import {
   sitesBoard,
   successTrend,
   workflowStats,
+  aggregateDownloads,
+  aggregateStarred,
+  contributionLevel,
+  emptySeverityCounts,
+  filterGists,
+  filterRepoRows,
+  gistLanguage,
+  normalizeSeverity,
+  rollupAlerts,
+  shapeContributionCalendar,
+  splitPeople,
+  worstSeverity,
 } from './metrics';
 import type {
-  Deployment, GhEvent, NotificationItem, PrItem, Repo, RepoTraffic,
-  Snapshot, WorkflowRun,
+  Deployment, GhEvent, GistItem, NotificationItem, Person, PrItem, Repo,
+  RepoAlerts, RepoReleases, RepoTraffic, Snapshot, StarredItem, WorkflowRun,
 } from './types';
 
 const NOW = new Date('2026-12-29T12:00:00Z'); // a Tuesday
@@ -618,5 +630,175 @@ describe('filterRepos / repoFilterOptions', () => {
       languages: ['Go', 'Other', 'TypeScript'],
       topics: ['cli', 'web'],
     });
+  });
+});
+
+/* ---------------- Phase 5 ---------------- */
+
+function person(login: string): Person {
+  return { login, avatarUrl: '', htmlUrl: `https://github.com/${login}`, type: 'User' };
+}
+
+describe('splitPeople (mutuals)', () => {
+  it('splits mutuals and one-way follows, case-insensitive', () => {
+    const split = splitPeople(
+      [person('Alice'), person('bob'), person('carol')],
+      [person('alice'), person('dave')],
+    );
+    expect(split.mutuals.map((p) => p.login)).toEqual(['Alice']);
+    expect(split.followersOnly.map((p) => p.login)).toEqual(['bob', 'carol']);
+    expect(split.followingOnly.map((p) => p.login)).toEqual(['dave']);
+  });
+  it('handles empty lists', () => {
+    expect(splitPeople([], [])).toEqual({ mutuals: [], followersOnly: [], followingOnly: [] });
+  });
+});
+
+describe('aggregateStarred', () => {
+  const items: StarredItem[] = [
+    { repo: repo({ id: 1, name: 'a', fullName: 'x/a', language: 'Go', sizeKb: 500, stars: 100, topics: ['cli', 'web'] }), starredAt: '2026-12-01T00:00:00Z' },
+    { repo: repo({ id: 2, name: 'b', fullName: 'y/b', language: 'Go', sizeKb: 300, stars: 5000, topics: ['cli'] }), starredAt: '2026-12-20T00:00:00Z' },
+    { repo: repo({ id: 3, name: 'c', fullName: 'z/c', language: 'Rust', sizeKb: 900, stars: 50, topics: [] }), starredAt: null },
+  ];
+  it('aggregates languages, topics, totals', () => {
+    const agg = aggregateStarred(items);
+    expect(agg.total).toBe(3);
+    expect(agg.languages[0]).toEqual({ language: 'Rust', repos: 1, sizeKb: 900 });
+    expect(agg.languages.find((l) => l.language === 'Go')?.repos).toBe(2);
+    expect(agg.topics).toEqual([
+      { topic: 'cli', count: 2 },
+      { topic: 'web', count: 1 },
+    ]);
+    expect(agg.totalStarsOnStarred).toBe(5150);
+  });
+  it('ranks top-by-stars and recently-starred (null dates last)', () => {
+    const agg = aggregateStarred(items);
+    expect(agg.topByStars.map((i) => i.repo.name)).toEqual(['b', 'a', 'c']);
+    expect(agg.recentlyStarred.map((i) => i.repo.name)).toEqual(['b', 'a', 'c']);
+  });
+});
+
+function repoAlerts(partial: Partial<RepoAlerts>): RepoAlerts {
+  return {
+    repo: 'demo', state: 'ok', total: 0, truncated: false,
+    bySeverity: emptySeverityCounts(), topAlerts: [], note: null, ...partial,
+  };
+}
+
+describe('alerts severity rollup', () => {
+  it('normalizes and ranks severities', () => {
+    expect(normalizeSeverity('HIGH')).toBe('high');
+    expect(normalizeSeverity('moderate')).toBe('unknown');
+    expect(normalizeSeverity(null)).toBe('unknown');
+    expect(worstSeverity({ ...emptySeverityCounts(), low: 2, high: 1 })).toBe('high');
+    expect(worstSeverity(emptySeverityCounts())).toBeNull();
+  });
+  it('rolls up across repos, skipping unavailable, ranking worst first', () => {
+    const rollup = rollupAlerts([
+      repoAlerts({ repo: 'a', total: 3, bySeverity: { ...emptySeverityCounts(), medium: 3 } }),
+      repoAlerts({ repo: 'b', total: 1, bySeverity: { ...emptySeverityCounts(), critical: 1 } }),
+      repoAlerts({ repo: 'c', state: 'unavailable' }),
+      repoAlerts({ repo: 'd', total: 0 }),
+    ]);
+    expect(rollup.totalOpen).toBe(4);
+    expect(rollup.bySeverity.critical).toBe(1);
+    expect(rollup.bySeverity.medium).toBe(3);
+    expect(rollup.reposWithAlerts).toBe(2);
+    expect(rollup.reposChecked).toBe(4);
+    expect(rollup.reposUnavailable).toBe(1);
+    expect(rollup.worst).toBe('critical');
+    expect(rollup.ranked.map((r) => r.repo)).toEqual(['b', 'a']);
+  });
+  it('needsAttention surfaces security alerts', () => {
+    const snap = {
+      repos: [repo({ name: 'a', htmlUrl: 'https://github.com/u/a' })],
+      runs: [],
+    } as unknown as Snapshot;
+    const items = needsAttention(snap, NOW, [
+      repoAlerts({ repo: 'a', total: 2, bySeverity: { ...emptySeverityCounts(), high: 2 } }),
+    ]);
+    expect(items).toHaveLength(1);
+    expect(items[0].kind).toBe('security-alerts');
+    expect(items[0].detail).toContain('2 open Dependabot alerts (worst: high)');
+    expect(items[0].url).toBe('https://github.com/u/a/security/dependabot');
+  });
+});
+
+describe('aggregateDownloads', () => {
+  const repos: RepoReleases[] = [
+    {
+      repo: 'a', totalDownloads: 150,
+      releases: [
+        { id: 1, tag: 'v1', name: null, publishedAt: null, htmlUrl: '', prerelease: false, draft: false, totalDownloads: 100,
+          assets: [{ name: 'a.zip', downloadCount: 100, sizeBytes: 10 }] },
+        { id: 2, tag: 'v2', name: null, publishedAt: null, htmlUrl: '', prerelease: false, draft: false, totalDownloads: 50,
+          assets: [{ name: 'a2.zip', downloadCount: 50, sizeBytes: 10 }] },
+      ],
+    },
+    { repo: 'b', totalDownloads: 0, releases: [] },
+    { repo: 'c', totalDownloads: 999, releases: [], error: 'boom' },
+  ];
+  it('totals downloads/releases, excludes errored repos, ranks assets', () => {
+    const agg = aggregateDownloads(repos);
+    expect(agg.totalDownloads).toBe(150);
+    expect(agg.totalReleases).toBe(2);
+    expect(agg.reposWithReleases).toBe(1);
+    expect(agg.byRepo).toEqual([{ repo: 'a', downloads: 150, releases: 2 }]);
+    expect(agg.topAssets[0]).toEqual({ repo: 'a', tag: 'v1', asset: 'a.zip', downloads: 100 });
+  });
+});
+
+describe('contribution calendar shaping', () => {
+  it('levels use fixed thresholds', () => {
+    expect([0, 1, 3, 4, 6, 7, 9, 10, 50].map(contributionLevel))
+      .toEqual([0, 1, 1, 2, 2, 3, 3, 4, 4]);
+  });
+  it('pads to Sunday alignment and computes streak/active/busiest', () => {
+    // 2026-12-29 is a Tuesday; week starting Sunday 2026-12-27.
+    const shape = shapeContributionCalendar([
+      { contributionDays: [
+        { date: '2026-12-29', contributionCount: 2 },
+        { date: '2026-12-30', contributionCount: 5 },
+        { date: '2026-12-31', contributionCount: 0 },
+      ] },
+      { contributionDays: [
+        { date: '2027-01-01', contributionCount: 1 },
+        { date: '2027-01-02', contributionCount: 1 },
+      ] },
+    ]);
+    expect(shape.cells.slice(0, 2)).toEqual([null, null]); // Sun + Mon pad
+    expect(shape.cells[2]).toEqual({ date: '2026-12-29', count: 2 });
+    expect(shape.activeDays).toBe(4);
+    expect(shape.longestStreak).toBe(2);
+    expect(shape.busiestDay).toEqual({ date: '2026-12-30', count: 5 });
+    expect(shape.weeks).toBe(1); // Tue-Sat all in one Sunday-start week
+  });
+  it('handles an empty calendar', () => {
+    const shape = shapeContributionCalendar([]);
+    expect(shape.cells).toEqual([]);
+    expect(shape.busiestDay).toBeNull();
+    expect(shape.longestStreak).toBe(0);
+  });
+});
+
+describe('gists + private filtering', () => {
+  const gists: GistItem[] = [
+    { id: '1', description: 'pub', htmlUrl: '', createdAt: '', updatedAt: '', comments: 0,
+      files: [{ filename: 'a.ts', language: 'TypeScript' }], public: true },
+    { id: '2', description: 'secret', htmlUrl: '', createdAt: '', updatedAt: '', comments: 0,
+      files: [{ filename: 'b.md', language: null }, { filename: 'c.py', language: 'Python' }], public: false },
+  ];
+  it('filters secret gists in public view', () => {
+    expect(filterGists(gists, true)).toHaveLength(2);
+    expect(filterGists(gists, false).map((g) => g.id)).toEqual(['1']);
+  });
+  it('gist language is first file with a language', () => {
+    expect(gistLanguage(gists[0])).toBe('TypeScript');
+    expect(gistLanguage(gists[1])).toBe('Python');
+  });
+  it('filterRepoRows removes private repo rows', () => {
+    const rows = [{ repo: 'a' }, { repo: 'Secret' }];
+    expect(filterRepoRows(rows, new Set(['secret']))).toEqual([{ repo: 'a' }]);
+    expect(filterRepoRows(rows, new Set())).toEqual(rows);
   });
 });
