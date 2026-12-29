@@ -43,11 +43,11 @@ function StatRow({ s, username }: { s: WorkflowStat; username: string }) {
 }
 
 function ActionsBoard({ snap, username }: { snap: Snapshot; username: string }) {
-  const { billing, billingLoading, loadBillingFor } = useStore();
+  const { billing, billingLoading, loadBillingFor, settings } = useStore();
   const isTokenOwner = tokenOwnerMatches(snap.tokenOwner, username);
   useEffect(() => {
-    if (isTokenOwner) void loadBillingFor(username);
-  }, [isTokenOwner, username, loadBillingFor]);
+    if (isTokenOwner && settings.showPrivate) void loadBillingFor(username);
+  }, [isTokenOwner, settings.showPrivate, username, loadBillingFor]);
   const timing = useMemo(() => workflowTimingTotals(snap.runs), [snap]);
   const now = useMemo(() => new Date(), [snap.fetchedAt]);
   const stats = useMemo(() => workflowStats(snap.runs), [snap]);
@@ -102,7 +102,7 @@ function ActionsBoard({ snap, username }: { snap: Snapshot; username: string }) 
       <section className="card mt-6 bg-base-200 shadow-sm">
         <div className="card-body p-4">
           <h2 className="card-title text-base">Actions minutes</h2>
-          {isTokenOwner && billing?.summary.available ? (
+          {isTokenOwner && settings.showPrivate && billing?.summary.available ? (
             <>
               <p className="text-sm">
                 <strong>{billing.summary.totalMinutesUsed?.toLocaleString()}</strong> minutes used

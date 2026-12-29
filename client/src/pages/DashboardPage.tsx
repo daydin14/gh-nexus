@@ -2,18 +2,21 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { DeployChart, Heatmap, LanguageDonut } from '../components/charts';
 import {
-  activityHeatmap, aggregateTraffic, ciSuccessRate, deployFrequency,
-  deploysInLastDays, healthScore, languageBreakdown, latestRunByRepo,
-  medianDurationSec, needsAttention, shippingStreak, tokenOwnerMatches,
-  totalStars,
+  activityHeatmap, aggregateTraffic, applyPrivateVisibility, ciSuccessRate,
+  deployFrequency, deploysInLastDays, filterDeployments, filterPrItems,
+  filterRepos, filterTraffic, healthScore, languageBreakdown, latestRunByRepo,
+  medianDurationSec, needsAttention, privateRepoNames, repoFilterOptions,
+  shippingStreak, tokenOwnerMatches, totalStars,
+  type RepoFilters, type RepoSortKey,
 } from '../lib/metrics';
 import { UserTabs } from '../components/UserShell';
 import { BoardSkeleton, EmptyState } from '../components/placeholders';
-import { exportAllJson, exportReposCsv } from '../lib/storage';
+import { exportAllJson, exportReposCsv, loadRepoFilters, saveRepoFilters } from '../lib/storage';
+import PrivateToggle from '../components/PrivateToggle';
+import { downloadShareCard } from '../lib/shareCard';
 import type { Repo, WorkflowRun } from '../lib/types';
 import { useStore } from '../stores/store';
 
-type SortKey = 'pushed' | 'stars' | 'health' | 'name';
 
 function Kpi({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
@@ -86,10 +89,11 @@ export default function DashboardPage() {
   const {
     snapshot, loading, error, staleBanner, loadUser, deployments, prBundle,
     traffic, trafficLoading, trafficError, loadTrafficFor,
-    notifications, loadNotifications, billing,
+    notifications, loadNotifications, billing, settings,
   } = useStore();
-  const [sort, setSort] = useState<SortKey>('pushed');
-  const [filter, setFilter] = useState('');
+  const showPrivate = settings.showPrivate;
+  const [filters, setFilters] = useState<RepoFilters | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
   const now = useMemo(() => new Date(), [snapshot?.fetchedAt]);
 
   useEffect(() => {
@@ -100,27 +104,34 @@ export default function DashboardPage() {
     snapshot && tokenOwnerMatches(snapshot.tokenOwner, username),
   );
   useEffect(() => {
-    if (isTokenOwner) {
+    // Traffic/notifications are token-owner data: public view hides them.
+    if (isTokenOwner && showPrivate) {
       void loadTrafficFor(username);
       void loadNotifications();
     }
-  }, [isTokenOwner, username, loadTrafficFor, loadNotifications]);
+  }, [isTokenOwner, showPrivate, username, loadTrafficFor, loadNotifications]);
 
-  const snap = snapshot && snapshot.username.toLowerCase() === username.toLowerCase() ? snapshot : null;
+  useEffect(() => {
+    if (username) setFilters(loadRepoFilters(username));
+  }, [username]);
+  const updateFilters = (patch: Partial<RepoFilters>) => {
+    setFilters((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, ...patch };
+      saveRepoFilters(username, next);
+      return next;
+    });
+  };
+
+  const rawSnap = snapshot && snapshot.username.toLowerCase() === username.toLowerCase() ? snapshot : null;
+  const snap = rawSnap ? applyPrivateVisibility(rawSnap, showPrivate) : null;
+  const hasPrivate = Boolean(rawSnap?.repos.some((r) => r.private));
+  const privNames = rawSnap ? privateRepoNames(rawSnap) : new Set<string>();
 
   const derived = useMemo(() => {
-    if (!snap) return null;
+    if (!snap || !filters) return null;
     const latest = latestRunByRepo(snap.runs);
-    const repos = snap.repos
-      .filter((r) => r.name.toLowerCase().includes(filter.toLowerCase()))
-      .sort((a, b) => {
-        switch (sort) {
-          case 'stars': return b.stars - a.stars;
-          case 'name': return a.name.localeCompare(b.name);
-          case 'health': return healthScore(b, latest.get(b.name), now) - healthScore(a, latest.get(a.name), now);
-          default: return Date.parse(b.pushedAt) - Date.parse(a.pushedAt);
-        }
-      });
+    const repos = filterRepos(snap.repos, filters, latest, now);
     return {
       latest,
       repos,
@@ -133,7 +144,7 @@ export default function DashboardPage() {
       langs: languageBreakdown(snap.repos),
       heat: activityHeatmap(snap.events, 26, now),
     };
-  }, [snap, sort, filter, now]);
+  }, [snap, filters, now]);
 
   if (!username) {
     return (
@@ -182,21 +193,48 @@ export default function DashboardPage() {
             {quota && ` · API quota ${quota.remaining}/${quota.limit} left`}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <PrivateToggle hasPrivate={hasPrivate} />
           <button className="btn btn-sm btn-outline" onClick={() => void loadUser(username, true)} disabled={loading}>
             {loading ? <span className="loading loading-spinner loading-xs" /> : 'Refresh'}
           </button>
-          <button className="btn btn-sm btn-ghost" onClick={() => exportAllJson(snap, { deployments, prs: prBundle, traffic, notifications, billing })}>Export JSON</button>
+          <button
+            className="btn btn-sm btn-outline"
+            onClick={() => {
+              setShareError(null);
+              downloadShareCard(snap, hasPrivate && !showPrivate)
+                .catch((e: Error) => setShareError(e.message));
+            }}
+          >
+            Share card PNG
+          </button>
+          <Link to={`/compare/${profile.login}/`} className="btn btn-sm btn-ghost">Compare…</Link>
+          <button className="btn btn-sm btn-ghost" onClick={() => exportAllJson(snap, {
+            deployments: deployments && !showPrivate
+              ? { ...deployments, deployments: filterDeployments(deployments.deployments, privNames) }
+              : deployments,
+            prs: prBundle && !showPrivate
+              ? { ...prBundle, items: filterPrItems(prBundle.items, privNames) }
+              : prBundle,
+            traffic: traffic && !showPrivate
+              ? { ...traffic, repos: filterTraffic(traffic.repos, privNames) }
+              : traffic,
+            notifications: showPrivate ? notifications : null,
+            billing: showPrivate ? billing : null,
+          })}>Export JSON</button>
           <button className="btn btn-sm btn-ghost" onClick={() => exportReposCsv(snap)}>Export CSV</button>
         </div>
       </header>
+      {shareError && <div className="alert alert-error mt-4"><span>{shareError}</span></div>}
       <UserTabs username={profile.login} />
 
       <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Kpi label="Repositories" value={String(snap.repos.length)}
              sub={snap.includesPrivate
                ? `${profile.publicRepos} public · ${snap.repos.filter((r) => r.private).length} private (this browser only)`
-               : `${profile.publicRepos} public`} />
+               : hasPrivate && !showPrivate
+                 ? 'public view — private repos hidden'
+                 : `${profile.publicRepos} public`} />
         <Kpi label="Total stars" value={String(totalStars(snap.repos))} />
         <Kpi label="Deploys / 30d" value={String(derived.deploys30)} sub="successful deploy runs" />
         <Kpi label="CI success" value={derived.ci === null ? '—' : `${derived.ci}%`}
@@ -205,7 +243,7 @@ export default function DashboardPage() {
         <Kpi label="Followers" value={String(profile.followers)} sub={`following ${profile.following}`} />
       </section>
 
-      {isTokenOwner && (
+      {isTokenOwner && showPrivate && (
         <section className="mt-6 grid gap-3 lg:grid-cols-2">
           <div className="card bg-base-200 shadow-sm">
             <div className="card-body p-4">
@@ -345,21 +383,60 @@ export default function DashboardPage() {
       <section className="mt-8">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-xl font-bold">Repositories</h2>
-          <input
-            className="input input-bordered input-sm w-full min-w-36 flex-1 sm:ml-auto sm:w-44 sm:flex-none"
-            placeholder="Filter by name…"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            aria-label="Filter repositories"
-          />
-          <select className="select select-bordered select-sm" value={sort}
-                  onChange={(e) => setSort(e.target.value as SortKey)} aria-label="Sort repositories">
-            <option value="pushed">Recently pushed</option>
-            <option value="stars">Most stars</option>
-            <option value="health">Health score</option>
-            <option value="name">Name</option>
-          </select>
+          <span className="text-sm text-base-content/50">
+            {derived.repos.length} of {snap.repos.length}
+          </span>
+          {filters && (
+            <>
+              <input
+                className="input input-bordered input-sm w-full min-w-36 flex-1 sm:ml-auto sm:w-44 sm:flex-none"
+                placeholder="Filter by name or description…"
+                value={filters.text}
+                onChange={(e) => updateFilters({ text: e.target.value })}
+                aria-label="Filter repositories"
+              />
+              <select className="select select-bordered select-sm" value={filters.language}
+                      onChange={(e) => updateFilters({ language: e.target.value })} aria-label="Filter by language">
+                <option value="">All languages</option>
+                {repoFilterOptions(snap.repos).languages.map((l) => (
+                  <option key={l} value={l}>{l}</option>
+                ))}
+              </select>
+              <select className="select select-bordered select-sm" value={filters.topic}
+                      onChange={(e) => updateFilters({ topic: e.target.value })} aria-label="Filter by topic">
+                <option value="">All topics</option>
+                {repoFilterOptions(snap.repos).topics.map((t) => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+              <select className="select select-bordered select-sm" value={filters.visibility}
+                      onChange={(e) => updateFilters({ visibility: e.target.value as RepoFilters['visibility'] })}
+                      aria-label="Filter by visibility">
+                <option value="all">Public + private</option>
+                <option value="public">Public only</option>
+                <option value="private">Private only</option>
+              </select>
+              <select className="select select-bordered select-sm" value={filters.archived}
+                      onChange={(e) => updateFilters({ archived: e.target.value as RepoFilters['archived'] })}
+                      aria-label="Filter by archived status">
+                <option value="all">Active + archived</option>
+                <option value="active">Active only</option>
+                <option value="archived">Archived only</option>
+              </select>
+              <select className="select select-bordered select-sm" value={filters.sort}
+                      onChange={(e) => updateFilters({ sort: e.target.value as RepoSortKey })} aria-label="Sort repositories">
+                <option value="pushed">Recently pushed</option>
+                <option value="stars">Most stars</option>
+                <option value="health">Health score</option>
+                <option value="size">Largest</option>
+                <option value="name">Name</option>
+              </select>
+            </>
+          )}
         </div>
+        <p className="mt-1 text-xs text-base-content/50">
+          Filters are remembered per user in this browser.
+        </p>
         <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {derived.repos.map((repo) => (
             <RepoCard key={repo.id} repo={repo} run={derived.latest.get(repo.name)} now={now} username={profile.login} />
@@ -376,7 +453,7 @@ export default function DashboardPage() {
           </EmptyState>
         ) : derived.repos.length === 0 ? (
           <EmptyState icon="🔍" title="No matches">
-            <p>No repositories match “{filter}”. Try a shorter filter.</p>
+            <p>No repositories match the current filters. Try clearing one.</p>
           </EmptyState>
         ) : null}
       </section>

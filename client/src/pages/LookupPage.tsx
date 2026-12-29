@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useStore } from '../stores/store';
 
 export default function LookupPage() {
@@ -43,6 +43,14 @@ export default function LookupPage() {
           Look up
         </button>
       </form>
+
+      <p className="mt-4 text-sm text-base-content/60">
+        Or{' '}
+        <Link to="/compare" className="link link-hover font-medium">
+          compare two users side by side
+        </Link>
+        .
+      </p>
 
       {recents.length > 0 && (
         <div className="mt-6">

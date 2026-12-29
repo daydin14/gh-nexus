@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   activityHeatmap,
+  applyPrivateVisibility,
+  compareStats,
+  compareWinner,
+  DEFAULT_REPO_FILTERS,
+  filterDeployments,
+  filterPrItems,
+  filterRepos,
+  filterTraffic,
+  privateRepoNames,
+  repoFilterOptions,
+  yearInReview,
   aggregatePrStats,
   aggregateTraffic,
   ciSuccessRate,
@@ -404,5 +415,208 @@ describe('Phase 3: workflowTimingTotals / parseBilling / unreadCount', () => {
     });
     expect(unreadCount([item(true), item(false), item(true)])).toBe(2);
     expect(unreadCount([])).toBe(0);
+  });
+});
+
+
+/* ---------------- Phase 4 ---------------- */
+
+function snapshot(partial: Partial<Snapshot>): Snapshot {
+  return {
+    version: 1, username: 'u', fetchedAt: '2026-12-29T00:00:00Z', authenticated: true,
+    profile: {
+      login: 'u', name: 'U', avatarUrl: '', bio: null, htmlUrl: 'https://github.com/u',
+      followers: 10, following: 5, publicRepos: 1, createdAt: '2020-01-01T00:00:00Z',
+      company: null, location: null,
+    },
+    repos: [], runs: [], events: [], quota: null, runRepos: [], warnings: [],
+    includesPrivate: true, tokenOwner: 'u', tokenMismatch: false,
+    ...partial,
+  };
+}
+
+describe('applyPrivateVisibility', () => {
+  const snap = snapshot({
+    repos: [
+      repo({ id: 1, name: 'pub', fullName: 'u/pub' }),
+      repo({ id: 2, name: 'secret', fullName: 'u/secret', private: true }),
+    ],
+    runs: [run({ repo: 'pub' }), run({ id: 2, repo: 'secret' })],
+    events: [
+      { id: '1', type: 'PushEvent', repo: 'u/pub', createdAt: '2026-12-29T00:00:00Z' },
+      { id: '2', type: 'PushEvent', repo: 'u/secret', createdAt: '2026-12-29T00:00:00Z' },
+    ],
+    runRepos: ['pub', 'secret'],
+  });
+
+  it('returns snapshot unchanged when private shown', () => {
+    expect(applyPrivateVisibility(snap, true)).toBe(snap);
+  });
+
+  it('strips private repos, runs, events, runRepos when hidden', () => {
+    const visible = applyPrivateVisibility(snap, false);
+    expect(visible.repos.map((r) => r.name)).toEqual(['pub']);
+    expect(visible.runs.map((r) => r.repo)).toEqual(['pub']);
+    expect(visible.events.map((e) => e.repo)).toEqual(['u/pub']);
+    expect(visible.runRepos).toEqual(['pub']);
+    expect(visible.includesPrivate).toBe(false);
+    // original untouched
+    expect(snap.repos).toHaveLength(2);
+  });
+
+  it('filters deployments, traffic, and PR items by private names', () => {
+    const priv = privateRepoNames(snap);
+    const dep = (repoName: string): Deployment => ({
+      id: 1, repo: repoName, environment: 'github-pages', ref: 'main', sha: 'abc',
+      createdAt: '2026-12-29T00:00:00Z', state: 'success', stateAt: null,
+      environmentUrl: null, htmlUrl: null,
+    });
+    expect(filterDeployments([dep('pub'), dep('secret')], priv).map((d) => d.repo)).toEqual(['pub']);
+    const traffic = (repoName: string): RepoTraffic => ({
+      repo: repoName,
+      views: { count: 1, uniques: 1, days: [] },
+      clones: { count: 0, uniques: 0, days: [] },
+      referrers: [], paths: [],
+    });
+    expect(filterTraffic([traffic('pub'), traffic('secret')], priv).map((t) => t.repo)).toEqual(['pub']);
+    const pr = (full: string): PrItem => ({
+      id: 1, number: 1, title: 'x', repoFullName: full, state: 'open',
+      createdAt: '2026-12-29T00:00:00Z', closedAt: null, mergedAt: null,
+      htmlUrl: 'https://github.com/x',
+    });
+    expect(filterPrItems([pr('u/pub'), pr('u/secret'), pr('other/secret')], priv)
+      .map((p) => p.repoFullName)).toEqual(['u/pub', 'other/secret']);
+  });
+});
+
+describe('compareStats / compareWinner', () => {
+  it('aggregates headline stats', () => {
+    const snap = snapshot({
+      repos: [repo({ stars: 5 }), repo({ id: 2, name: 'b', fullName: 'u/b', stars: 7 })],
+      runs: [
+        run({ workflowName: 'Deploy', createdAt: '2026-12-28T00:00:00Z' }),
+        run({ id: 2, conclusion: 'failure', createdAt: '2026-12-28T01:00:00Z' }),
+      ],
+    });
+    const stats = compareStats(snap, NOW);
+    expect(stats.repos).toBe(2);
+    expect(stats.stars).toBe(12);
+    expect(stats.deploys30).toBe(1);
+    expect(stats.ciSuccess).toBe(50);
+    expect(stats.followers).toBe(10);
+    expect(stats.accountYears).toBe(6);
+  });
+
+  it('picks winners, ties, and null handling', () => {
+    expect(compareWinner(5, 3)).toBe('a');
+    expect(compareWinner(3, 5)).toBe('b');
+    expect(compareWinner(5, 5)).toBe('tie');
+    expect(compareWinner(null, 5)).toBe('b');
+    expect(compareWinner(5, null)).toBe('a');
+    expect(compareWinner(null, null)).toBe('tie');
+    expect(compareWinner(2, 5, false)).toBe('a'); // lower is better
+  });
+});
+
+describe('yearInReview', () => {
+  const snap = snapshot({
+    repos: [
+      repo({ id: 1, name: 'a', fullName: 'u/a', language: 'TypeScript', sizeKb: 300,
+             createdAt: '2026-02-01T00:00:00Z', pushedAt: '2026-12-01T00:00:00Z' }),
+      repo({ id: 2, name: 'b', fullName: 'u/b', language: 'C#', sizeKb: 100,
+             createdAt: '2024-01-01T00:00:00Z', pushedAt: '2025-06-01T00:00:00Z' }),
+    ],
+    runs: [
+      run({ repo: 'a', workflowName: 'Deploy', createdAt: '2026-03-01T10:00:00Z' }),
+      run({ id: 2, repo: 'a', workflowName: 'Deploy', createdAt: '2026-03-02T10:00:00Z' }),
+      run({ id: 3, repo: 'a', workflowName: 'CI', conclusion: 'failure', createdAt: '2026-03-03T10:00:00Z' }),
+      run({ id: 4, repo: 'b', workflowName: 'Deploy', createdAt: '2025-03-01T10:00:00Z' }),
+    ],
+    events: [
+      { id: '1', type: 'PushEvent', repo: 'u/a', createdAt: '2026-03-01T09:00:00Z' },
+      { id: '2', type: 'PushEvent', repo: 'u/a', createdAt: '2026-03-02T09:00:00Z' },
+    ],
+  });
+  const prs: PrItem[] = [
+    { id: 1, number: 1, title: 'x', repoFullName: 'u/a', state: 'closed',
+      createdAt: '2026-04-01T00:00:00Z', closedAt: '2026-04-02T00:00:00Z',
+      mergedAt: '2026-04-02T00:00:00Z', htmlUrl: 'https://github.com/x' },
+    { id: 2, number: 2, title: 'y', repoFullName: 'u/a', state: 'open',
+      createdAt: '2025-04-01T00:00:00Z', closedAt: null, mergedAt: null,
+      htmlUrl: 'https://github.com/y' },
+  ];
+
+  it('computes year totals, streak, busiest month, top repo, PRs', () => {
+    const y = yearInReview(snap, 2026, prs);
+    expect(y.deploys).toBe(2);
+    expect(y.runs).toBe(3);
+    expect(y.ciSuccess).toBe(67);
+    expect(y.activeDays).toBe(3);
+    expect(y.longestStreak).toBe(3);
+    expect(y.busiestMonth).toEqual({ month: 2, label: 'Mar', activity: 5 });
+    expect(y.topRepo).toEqual({ repo: 'a', deploys: 2, runs: 3 });
+    expect(y.reposCreated).toBe(1);
+    expect(y.prsMerged).toBe(1);
+    expect(y.prsOpened).toBe(1);
+    expect(y.monthly[2].deploys).toBe(2);
+    expect(y.notes.length).toBeGreaterThan(0);
+  });
+
+  it('language shift compares year vs before', () => {
+    const y = yearInReview(snap, 2026, null);
+    const ts = y.languageShift.find((l) => l.language === 'TypeScript');
+    const cs = y.languageShift.find((l) => l.language === 'C#');
+    expect(ts).toEqual({ language: 'TypeScript', yearShare: 100, beforeShare: 0 });
+    expect(cs).toEqual({ language: 'C#', yearShare: 0, beforeShare: 100 });
+    expect(y.prsMerged).toBeNull();
+  });
+
+  it('empty year yields zeros, not crashes', () => {
+    const y = yearInReview(snap, 2020, []);
+    expect(y.deploys).toBe(0);
+    expect(y.busiestMonth).toBeNull();
+    expect(y.topRepo).toBeNull();
+    expect(y.longestStreak).toBe(0);
+  });
+});
+
+describe('filterRepos / repoFilterOptions', () => {
+  const repos = [
+    repo({ id: 1, name: 'alpha', fullName: 'u/alpha', language: 'TypeScript', topics: ['web'],
+           stars: 3, sizeKb: 50, pushedAt: '2026-12-20T00:00:00Z' }),
+    repo({ id: 2, name: 'beta', fullName: 'u/beta', language: 'Go', topics: ['cli', 'web'],
+           stars: 9, sizeKb: 500, private: true, pushedAt: '2026-12-28T00:00:00Z' }),
+    repo({ id: 3, name: 'gamma', fullName: 'u/gamma', language: null, topics: [],
+           stars: 1, sizeKb: 10, archived: true, pushedAt: '2025-01-01T00:00:00Z',
+           description: 'Old thing' }),
+  ];
+  const latest = new Map<string, WorkflowRun>();
+
+  it('filters by language, topic, visibility, archived, text', () => {
+    const f = (patch: Partial<typeof DEFAULT_REPO_FILTERS>) =>
+      filterRepos(repos, { ...DEFAULT_REPO_FILTERS, ...patch }, latest, NOW).map((r) => r.name);
+    expect(f({ language: 'Go' })).toEqual(['beta']);
+    expect(f({ topic: 'web', sort: 'name' })).toEqual(['alpha', 'beta']);
+    expect(f({ visibility: 'private' })).toEqual(['beta']);
+    expect(f({ visibility: 'public', sort: 'name' })).toEqual(['alpha', 'gamma']);
+    expect(f({ archived: 'archived' })).toEqual(['gamma']);
+    expect(f({ archived: 'active', sort: 'name' })).toEqual(['alpha', 'beta']);
+    expect(f({ text: 'old' })).toEqual(['gamma']); // description match
+  });
+
+  it('sorts by stars, size, name, pushed', () => {
+    const f = (sort: typeof DEFAULT_REPO_FILTERS.sort) =>
+      filterRepos(repos, { ...DEFAULT_REPO_FILTERS, sort }, latest, NOW).map((r) => r.name);
+    expect(f('stars')).toEqual(['beta', 'alpha', 'gamma']);
+    expect(f('size')).toEqual(['beta', 'alpha', 'gamma']);
+    expect(f('name')).toEqual(['alpha', 'beta', 'gamma']);
+    expect(f('pushed')).toEqual(['beta', 'alpha', 'gamma']);
+  });
+
+  it('collects filter options', () => {
+    expect(repoFilterOptions(repos)).toEqual({
+      languages: ['Go', 'Other', 'TypeScript'],
+      topics: ['cli', 'web'],
+    });
   });
 });

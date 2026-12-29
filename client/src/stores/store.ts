@@ -3,7 +3,7 @@ import {
   fetchBilling, fetchDeploymentsBundle, fetchNotifications, fetchPrBundle,
   fetchRepoDetail, fetchSnapshot, fetchTokenStatus, fetchTrafficBundle, GitHubError,
 } from '../lib/github';
-import { tokenOwnerMatches } from '../lib/metrics';
+import { applyPrivateVisibility, tokenOwnerMatches } from '../lib/metrics';
 import {
   clearAllLocalData, loadBilling, loadDeployments, loadNotifications,
   loadPrBundle, loadRecents, loadRepoDetail, loadSettings, loadSnapshot,
@@ -28,6 +28,10 @@ interface State {
   staleBanner: string | null;
   setTheme: (theme: string) => void;
   setToken: (token: string) => void;
+  setShowPrivate: (show: boolean) => void;
+  /* Phase 4 compare mode */
+  compare: { a: Snapshot | null; b: Snapshot | null; loading: boolean; error: string | null };
+  loadCompare: (a: string, b: string) => Promise<void>;
   loadUser: (username: string, force?: boolean) => Promise<void>;
   /* Phase 2 lazy bundles */
   deployments: DeploymentsBundle | null;
@@ -88,6 +92,7 @@ export const useStore = create<State>((set, get) => ({
   notificationsError: null,
   billing: null,
   billingLoading: false,
+  compare: { a: null, b: null, loading: false, error: null },
 
   setTheme(theme) {
     const settings = { ...get().settings, theme };
@@ -106,15 +111,53 @@ export const useStore = create<State>((set, get) => ({
     });
   },
 
+  setShowPrivate(show) {
+    const settings = { ...get().settings, showPrivate: show };
+    saveSettings(settings);
+    set({ settings });
+  },
+
+  async loadCompare(a, b) {
+    set({ compare: { a: null, b: null, loading: true, error: null } });
+    const loadOne = async (username: string): Promise<Snapshot> => {
+      let cached = loadSnapshot(username);
+      if (cached?.includesPrivate && !get().settings.token) cached = null;
+      const authStale = cached && Boolean(get().settings.token) !== cached.authenticated;
+      if (cached && !authStale && Date.now() - Date.parse(cached.fetchedAt) < FRESH_MS) {
+        return cached;
+      }
+      try {
+        const snap = await fetchSnapshot(username, get().settings.token || null);
+        saveSnapshot(snap);
+        return snap;
+      } catch (err) {
+        if (cached) return cached;
+        throw err;
+      }
+    };
+    try {
+      const [snapA, snapB] = await Promise.all([loadOne(a), loadOne(b)]);
+      set({ compare: { a: snapA, b: snapB, loading: false, error: null } });
+    } catch (err) {
+      set({
+        compare: {
+          a: null, b: null, loading: false,
+          error: err instanceof GitHubError ? err.message : 'Could not load one of those users.',
+        },
+      });
+    }
+  },
+
   clearAllData() {
     clearAllLocalData();
-    const settings = { token: '', theme: get().settings.theme };
+    const settings = { token: '', theme: get().settings.theme, showPrivate: true };
     saveSettings(settings);
     set({
       settings, recents: [], snapshot: null, error: null, staleBanner: null,
       deployments: null, prBundle: null, repoDetail: null,
       tokenStatus: null, tokenStatusError: null, traffic: null, trafficError: null,
       notifications: null, notificationsError: null, billing: null,
+      compare: { a: null, b: null, loading: false, error: null },
     });
   },
 
@@ -174,7 +217,7 @@ export const useStore = create<State>((set, get) => ({
     if (cached) set({ deployments: cached });
     set({ deploymentsLoading: true, deploymentsError: null });
     try {
-      const bundle = await fetchDeploymentsBundle(snap, get().settings.token || null);
+      const bundle = await fetchDeploymentsBundle(applyPrivateVisibility(snap, get().settings.showPrivate), get().settings.token || null);
       saveDeployments(bundle);
       set({ deployments: bundle, deploymentsLoading: false });
     } catch (err) {
@@ -265,7 +308,7 @@ export const useStore = create<State>((set, get) => ({
     if (cached) set({ traffic: cached });
     set({ trafficLoading: true, trafficError: null });
     try {
-      const bundle = await fetchTrafficBundle(snap, token);
+      const bundle = await fetchTrafficBundle(applyPrivateVisibility(snap, get().settings.showPrivate), token);
       saveTraffic(bundle);
       set({ traffic: bundle, trafficLoading: false });
     } catch (err) {

@@ -5,9 +5,9 @@ metrics across their repositories, GitHub Pages sites, Actions runs, and
 deployments. No login, no backend. Optional personal access token unlocks
 private repos, traffic, and a 5,000/hr rate limit.
 
-Status: Phase 1 + Phase 2 + polish v0.2.1 merged + live 2026-12-29
-(https://daydin14.github.io/gh-nexus/). Phase 3 v0.3.0 (token power-ups)
-built locally 2026-12-29 — awaiting branch/PR + deploy.
+Status: Phases 1–3 + polish merged + live 2026-12-29
+(https://daydin14.github.io/gh-nexus/, v0.3.0). Phase 4 v0.4.0 built
+locally 2026-12-29 — awaiting branch/PR + deploy.
 Decisions locked by David 2026-12-29: name **gh-nexus**, repo
 https://github.com/daydin14/gh-nexus (created by David), username-first with
 optional token field in Phase 1, **Recharts**, **PWA**, **blank lookup**
@@ -122,6 +122,22 @@ Repo: new GitHub repo created by David; Pages deploy via Actions.
   read-only notifications summary; Settings token-status panel, token
   removal, clear-all-local-data. Exports include traffic/notifications/
   billing when loaded and never include the token.
+- **Phase 4 — Visibility, compare, share, year, filters.** Private-repo
+  toggle (Settings switch + header eye button, persisted, default on;
+  off = public view with private repos removed at the data layer from all
+  charts/KPIs/boards/exports, traffic/notifications/billing hidden);
+  compare mode `/compare/:a/:b` with per-metric winners (private data only
+  on the token owner's side, toggle permitting); client-side canvas PNG
+  share card (avatar with initials fallback, respects public view);
+  year-in-review `/u/:username/year/:year` with data-window limits stated
+  in-app; repo filters (language/topic/visibility/archived/text) and sorts
+  (pushed/stars/health/size/name) persisted per user.
+- **Phase 5 (planned).** Gists, starred-repo breakdown, followers explorer,
+  true contribution calendar (GraphQL, token mode), Dependabot/security
+  alert counts, release download counts.
+- **Phase 6 (planned).** Multi-account watchlist, in-tab workflow-failure
+  alerts (polling; no backend), embeddable README badge (tiny worker —
+  explicit exception to the no-backend constraint, decision required).
 
 ## Verification plan
 
