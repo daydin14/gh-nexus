@@ -5,9 +5,11 @@ metrics across their repositories, GitHub Pages sites, Actions runs, and
 deployments. No login, no backend. Optional personal access token unlocks
 private repos, traffic, and a 5,000/hr rate limit.
 
-Status: Phases 1–4 + polish merged + live 2026-12-29
-(https://daydin14.github.io/gh-nexus/, v0.4.0). Phase 5 v0.5.0 built
-locally 2026-12-29 — awaiting branch/PR + deploy.
+Status: Phases 1–5 + polish merged + live 2026-12-29
+(https://daydin14.github.io/gh-nexus/, v0.5.0). Phase 6 v0.6.0 built
+locally 2026-12-29 — awaiting branch/PR + deploy. That completes the
+planned feature list (13 of 14 proposed features; an embeddable README
+badge was intentionally skipped to keep the app backend-free).
 Decisions locked by David 2026-12-29: name **gh-nexus**, repo
 https://github.com/daydin14/gh-nexus (created by David), username-first with
 optional token field in Phase 1, **Recharts**, **PWA**, **blank lookup**
@@ -143,8 +145,20 @@ Repo: new GitHub repo created by David; Pages deploy via Actions.
   needs-attention integration, repo detail section, labeled
   disabled/no-permission states, hidden in public view); release asset
   download counts on repo detail + on-demand aggregate on overview.
-- **Phase 6 (planned).** Multi-account watchlist, in-tab workflow-failure
-  alerts (polling; no backend).
+- **Phase 6 — Watchlist + in-tab failure alerts.** Pin up to 12 usernames
+  (persisted; add/remove from Lookup, dashboard headers, and the
+  `/watchlist` board); cards show latest deploys, currently failing
+  workflows, CI success, and last activity from cached snapshots, with
+  stale badges, per-account refresh, refresh-stale, and refresh-all, all
+  labeled with their quota cost. Private toggle respected (own private
+  data only, toggle permitting; others always public). Opt-in failure
+  alerts: 5-minute polling only while the tab is visible (paused when
+  hidden, immediate check on return if due), Notification API permission
+  requested only on the opt-in click, in-app toast fallback, dedupe by
+  run id with persisted seen ids, first-enable seeding so old failures
+  never flood, 24-hour recency cap, per-poll alert cap with summary,
+  interval + last-checked shown. Labeled honestly: no backend and no
+  service-worker push, so alerts only fire while the app is open.
 
 ## Verification plan
 
