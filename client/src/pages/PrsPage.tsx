@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import UserShell, { fmtAgo } from '../components/UserShell';
+import { EmptyState, KpiSkeletonRow, TableSkeleton } from '../components/placeholders';
 import { aggregatePrStats } from '../lib/metrics';
 import { exportPrsCsv } from '../lib/storage';
 import type { Snapshot } from '../lib/types';
@@ -51,10 +52,20 @@ function PrBoard({ snap, username }: { snap: Snapshot; username: string }) {
       ))}
 
       {prLoading && !bundle ? (
-        <div className="py-16 text-center">
-          <span className="loading loading-spinner loading-lg" />
-          <p className="mt-4 text-base-content/70">Searching authored pull requests…</p>
-        </div>
+        <>
+          <KpiSkeletonRow count={4} />
+          <TableSkeleton rows={6} label="Searching authored pull requests" />
+          <p className="mt-3 text-center text-sm text-base-content/60">
+            Searching authored pull requests…
+          </p>
+        </>
+      ) : bundle && stats && bundle.totalCount === 0 ? (
+        <EmptyState icon="🔀" title="No authored pull requests">
+          <p>
+            GitHub search found no pull requests authored by {username}.
+            PR stats appear here once they open their first one.
+          </p>
+        </EmptyState>
       ) : !bundle || !stats ? (
         <p className="mt-8 text-base-content/70">
           Pull request stats could not be loaded. The search API allows{' '}
@@ -93,14 +104,14 @@ function PrBoard({ snap, username }: { snap: Snapshot; username: string }) {
               </button>
             </div>
             <div className="mt-3 overflow-x-auto rounded-box bg-base-200 shadow-sm">
-              <table className="table table-sm">
+              <table className="table table-sm min-w-[640px]">
                 <thead>
                   <tr><th>PR</th><th>Repo</th><th>State</th><th>Opened</th><th>Merged</th></tr>
                 </thead>
                 <tbody>
                   {bundle.items.slice(0, 50).map((p) => (
                     <tr key={p.id}>
-                      <td className="max-w-md">
+                      <td className="max-w-[16rem] break-words sm:max-w-md">
                         <a href={p.htmlUrl} target="_blank" rel="noreferrer" className="link link-hover">
                           #{p.number} {p.title}
                         </a>
