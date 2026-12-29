@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { RunDurationChart } from '../components/charts';
 import UserShell, { fmtAgo, fmtDuration } from '../components/UserShell';
+import { EmptyState, TableSkeleton } from '../components/placeholders';
 import { ciSuccessRate, cycleTimeSec, healthScore, medianDurationSec } from '../lib/metrics';
 import type { Snapshot } from '../lib/types';
 import { useStore } from '../stores/store';
@@ -38,10 +39,13 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
 
   if (!repo) {
     return (
-      <p className="mt-8 text-base-content/70">
-        Repository “{repoName}” was not found in {username}'s loaded repos.{' '}
-        <Link to={`/u/${username}`} className="link link-hover">Back to overview</Link>
-      </p>
+      <EmptyState icon="🗂️" title="Repository not found">
+        <p>
+          “{repoName}” was not found in {username}'s loaded repos. It may be
+          private, renamed, or beyond the loaded set.{' '}
+          <Link to={`/u/${username}`} className="link link-hover">Back to overview</Link>
+        </p>
+      </EmptyState>
     );
   }
 
@@ -54,14 +58,14 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
 
       <section className="mt-6">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-2xl font-bold">{repo.name}</h2>
+          <h2 className="break-all text-2xl font-bold">{repo.name}</h2>
           <span className="badge badge-outline" title="Health score — formula on the overview page">
             health {healthScore(repo, latest, now)}
           </span>
           {repo.private && <span className="badge badge-neutral">private</span>}
           {repo.archived && <span className="badge badge-ghost">archived</span>}
           {repo.fork && <span className="badge badge-ghost">fork</span>}
-          <span className="ml-auto flex gap-2">
+          <span className="flex flex-wrap gap-2 sm:ml-auto">
             {pagesUrl && (
               <a href={pagesUrl} target="_blank" rel="noreferrer" className="btn btn-sm btn-outline">
                 Live site ↗
@@ -123,7 +127,13 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
       <section className="card mt-6 bg-base-200 shadow-sm">
         <div className="card-body p-4">
           <h2 className="card-title text-base">Run history — duration &amp; outcome</h2>
-          <RunDurationChart runs={runs} />
+          {runs.length === 0 && !repoDetailLoading ? (
+            <p className="py-8 text-center text-sm text-base-content/60">
+              No workflow runs for this repo — it may not use GitHub Actions.
+            </p>
+          ) : (
+            <RunDurationChart runs={runs} />
+          )}
           <p className="text-xs text-base-content/50">
             Most recent 40 completed runs; green passed, red failed.
           </p>
@@ -135,9 +145,15 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
           <div className="card-body p-4">
             <h2 className="card-title text-base">Languages</h2>
             {!detail ? (
-              <p className="text-sm text-base-content/60">Loading…</p>
+              <div className="space-y-3" role="status" aria-label="Loading languages">
+                <div className="skeleton h-3 w-full" />
+                <div className="skeleton h-3 w-3/4" />
+                <div className="skeleton h-3 w-1/2" />
+              </div>
             ) : langEntries.length === 0 ? (
-              <p className="text-sm text-base-content/60">No language data.</p>
+              <p className="text-sm text-base-content/60">
+                No language data — GitHub has not detected code languages in this repo.
+              </p>
             ) : (
               <ul className="space-y-2 text-sm">
                 {langEntries.map(([lang, bytes]) => (
@@ -163,9 +179,15 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
           <div className="card-body p-4">
             <h2 className="card-title text-base">Contributors</h2>
             {!detail ? (
-              <p className="text-sm text-base-content/60">Loading…</p>
+              <div className="space-y-3" role="status" aria-label="Loading contributors">
+                <div className="skeleton h-6 w-2/3" />
+                <div className="skeleton h-6 w-1/2" />
+                <div className="skeleton h-6 w-3/5" />
+              </div>
             ) : detail.contributors.length === 0 ? (
-              <p className="text-sm text-base-content/60">No contributor data.</p>
+              <p className="text-sm text-base-content/60">
+                No contributor data — empty repos and some forks report none.
+              </p>
             ) : (
               <ul className="space-y-2 text-sm">
                 {detail.contributors.map((c) => (
@@ -186,12 +208,17 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
       <section className="mt-8">
         <h2 className="text-xl font-bold">Deployments timeline</h2>
         {!detail ? (
-          <p className="mt-3 text-sm text-base-content/60">Loading…</p>
+          <TableSkeleton rows={4} label="Loading deployments" />
         ) : detail.deployments.length === 0 ? (
-          <p className="mt-3 text-sm text-base-content/60">No deployment records for this repo.</p>
+          <EmptyState icon="🌐" title="No deployments">
+            <p>
+              No deployment records for this repo. Deployments appear when
+              GitHub Pages or another platform publishes from it.
+            </p>
+          </EmptyState>
         ) : (
           <div className="mt-3 overflow-x-auto rounded-box bg-base-200 shadow-sm">
-            <table className="table table-sm">
+            <table className="table table-sm min-w-[640px]">
               <thead>
                 <tr><th>Environment</th><th>Status</th><th>Ref</th><th>Deployed</th><th>Push-to-live</th><th>Live</th></tr>
               </thead>
@@ -229,7 +256,9 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
           </div>
         )}
         <p className="mt-2 text-xs text-base-content/50">
-          Status is loaded for the latest deployment per environment; older records show unknown.
+          {detail?.statusesComplete
+            ? 'Token mode: status was fetched for every deployment in this timeline.'
+            : 'Status is loaded for the latest deployment per environment; older records show unknown. Save a token in Settings to load every status.'}{' '}
           Push-to-live needs a matching deploy run with commit data.
         </p>
       </section>

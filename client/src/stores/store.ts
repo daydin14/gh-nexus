@@ -107,7 +107,10 @@ export const useStore = create<State>((set, get) => ({
     const snap = get().snapshot;
     if (!snap || snap.username.toLowerCase() !== username.toLowerCase()) return;
     const cached = loadDeployments(username);
-    const fresh = cached && Date.now() - Date.parse(cached.fetchedAt) < FRESH_MS;
+    // A bundle cached without a token only has latest-per-environment
+    // statuses; once a token is saved, refetch for complete statuses.
+    const incomplete = cached && get().settings.token && !cached.statusesComplete;
+    const fresh = cached && !incomplete && Date.now() - Date.parse(cached.fetchedAt) < FRESH_MS;
     if (cached && fresh && !force) {
       set({ deployments: cached, deploymentsError: null });
       return;
@@ -156,7 +159,8 @@ export const useStore = create<State>((set, get) => ({
 
   async loadRepoDetailFor(username, repo, force = false) {
     const cached = loadRepoDetail(username, repo);
-    const fresh = cached && Date.now() - Date.parse(cached.fetchedAt) < FRESH_MS;
+    const incomplete = cached && get().settings.token && !cached.statusesComplete;
+    const fresh = cached && !incomplete && Date.now() - Date.parse(cached.fetchedAt) < FRESH_MS;
     if (cached && fresh && !force) {
       set({ repoDetail: cached, repoDetailError: null });
       return;

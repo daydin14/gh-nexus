@@ -223,12 +223,32 @@ async function batched<T>(
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+/**
+ * Deployment statuses cost one API call each. Without a token (60/hr) only
+ * the newest deployment per environment gets a status; with a token
+ * (5,000/hr) every deployment in the timeline does.
+ */
+export function deploymentStatusTargets(
+  deployments: Deployment[],
+  token: string | null,
+): Deployment[] {
+  if (token) return deployments;
+  const latestByEnv = new Map<string, Deployment>();
+  for (const d of deployments) {
+    const existing = latestByEnv.get(d.environment);
+    if (!existing || Date.parse(d.createdAt) > Date.parse(existing.createdAt)) {
+      latestByEnv.set(d.environment, d);
+    }
+  }
+  return [...latestByEnv.values()];
+}
+
 async function fetchRepoDeployments(
   username: string,
   repoName: string,
   token: string | null,
   withStatuses: boolean,
-): Promise<{ deployments: Deployment[]; quota: Quota | null }> {
+): Promise<{ deployments: Deployment[]; quota: Quota | null; statusesComplete: boolean }> {
   const res = await api<any[]>(
     `/repos/${encodeURIComponent(username)}/${encodeURIComponent(repoName)}/deployments?per_page=20`,
     token,
@@ -247,15 +267,7 @@ async function fetchRepoDeployments(
   }));
   let quota = res.quota;
   if (withStatuses && deployments.length) {
-    // Latest status only for the newest deployment per environment (call budget).
-    const latestByEnv = new Map<string, Deployment>();
-    for (const d of deployments) {
-      const existing = latestByEnv.get(d.environment);
-      if (!existing || Date.parse(d.createdAt) > Date.parse(existing.createdAt)) {
-        latestByEnv.set(d.environment, d);
-      }
-    }
-    await batched([...latestByEnv.values()], 4, async (dep) => {
+    await batched(deploymentStatusTargets(deployments, token), 4, async (dep) => {
       try {
         const sres = await api<any[]>(
           `/repos/${encodeURIComponent(username)}/${encodeURIComponent(repoName)}/deployments/${dep.id}/statuses?per_page=1`,
@@ -274,7 +286,7 @@ async function fetchRepoDeployments(
       }
     });
   }
-  return { deployments, quota };
+  return { deployments, quota, statusesComplete: Boolean(token) };
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
@@ -294,9 +306,11 @@ export async function fetchDeploymentsBundle(
     .slice(0, cap);
   const deployments: Deployment[] = [];
   const reposChecked: string[] = [];
+  let statusesComplete = Boolean(token);
   const rateLimited = await batched(candidates, 4, async (repo) => {
     try {
       const result = await fetchRepoDeployments(snap.username, repo.name, token, true);
+      statusesComplete = statusesComplete && result.statusesComplete;
       quota = result.quota ?? quota;
       reposChecked.push(repo.name);
       deployments.push(...result.deployments);
@@ -316,6 +330,7 @@ export async function fetchDeploymentsBundle(
     fetchedAt: new Date().toISOString(),
     deployments,
     reposChecked,
+    statusesComplete,
     quota,
     warnings,
   };
@@ -386,6 +401,7 @@ export async function fetchRepoDetail(
   let contributors: Contributor[] = [];
   let runs: WorkflowRun[] = [];
   let deployments: Deployment[] = [];
+  let statusesComplete = false;
 
   const results = await Promise.allSettled([
     api<Record<string, number>>(`${base}/languages`, token),
@@ -418,6 +434,7 @@ export async function fetchRepoDetail(
 
   if (depRes.status === 'fulfilled') {
     deployments = depRes.value.deployments;
+    statusesComplete = depRes.value.statusesComplete;
     quota = depRes.value.quota ?? quota;
   } else warnings.push('Could not load deployments for this repo.');
 
@@ -428,6 +445,7 @@ export async function fetchRepoDetail(
     languages,
     contributors,
     deployments,
+    statusesComplete,
     runs,
     quota,
     warnings,

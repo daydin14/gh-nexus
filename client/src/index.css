@@ -75,3 +75,19 @@
 body {
   min-height: 100dvh;
 }
+
+/* Polish: narrow screens scroll tables/charts inside their cards,
+   never the whole page sideways. */
+html,
+body {
+  overflow-x: clip;
+}
+
+@media (max-width: 480px) {
+  .stat {
+    padding-inline: 0.85rem;
+  }
+  .stat-title {
+    white-space: normal;
+  }
+}

@@ -1,11 +1,17 @@
+import { lazy, Suspense } from 'react';
 import { Link, NavLink, Route, Routes, useSearchParams } from 'react-router-dom';
-import ActionsPage from './pages/ActionsPage';
-import DashboardPage from './pages/DashboardPage';
-import PrsPage from './pages/PrsPage';
-import RepoPage from './pages/RepoPage';
-import SitesPage from './pages/SitesPage';
+import { BoardSkeleton } from './components/placeholders';
 import LookupPage from './pages/LookupPage';
 import SettingsPage from './pages/SettingsPage';
+
+// Chart-heavy boards are lazy routes: the lookup landing (and Settings)
+// load without Recharts; each board chunk downloads on first visit and is
+// precached by the service worker afterwards.
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const ActionsPage = lazy(() => import('./pages/ActionsPage'));
+const SitesPage = lazy(() => import('./pages/SitesPage'));
+const PrsPage = lazy(() => import('./pages/PrsPage'));
+const RepoPage = lazy(() => import('./pages/RepoPage'));
 import { useStore } from './stores/store';
 
 function Home() {
@@ -43,6 +49,7 @@ export default function App() {
       </header>
 
       <div className="flex-1">
+        <Suspense fallback={<BoardSkeleton />}>
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/u/:username" element={<DashboardPage />} />
@@ -53,10 +60,11 @@ export default function App() {
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<LookupPage />} />
         </Routes>
+        </Suspense>
       </div>
 
       <footer className="border-t border-base-300 py-4 text-center text-xs text-base-content/50">
-        gh-nexus v0.2.0 · public GitHub data, cached in your browser · no backend, no tracking
+        gh-nexus v0.2.1 · public GitHub data, cached in your browser · no backend, no tracking
       </footer>
     </div>
   );

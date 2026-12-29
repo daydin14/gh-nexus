@@ -7,6 +7,7 @@ import {
   shippingStreak, totalStars,
 } from '../lib/metrics';
 import { UserTabs } from '../components/UserShell';
+import { BoardSkeleton, EmptyState } from '../components/placeholders';
 import { exportAllJson, exportReposCsv } from '../lib/storage';
 import type { Repo, WorkflowRun } from '../lib/types';
 import { useStore } from '../stores/store';
@@ -138,12 +139,7 @@ export default function DashboardPage() {
   }
 
   if (!snap || !derived) {
-    return (
-      <main className="mx-auto max-w-2xl px-4 py-16 text-center">
-        <span className="loading loading-spinner loading-lg" />
-        <p className="mt-4 text-base-content/70">Syncing {username} from GitHub…</p>
-      </main>
-    );
+    return <BoardSkeleton label={`Syncing ${username} from GitHub`} />;
   }
 
   const { profile, quota } = snap;
@@ -158,7 +154,7 @@ export default function DashboardPage() {
       <header className="flex flex-wrap items-center gap-4">
         <img src={profile.avatarUrl} alt="" className="h-16 w-16 rounded-full" />
         <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-bold">
+          <h1 className="break-words text-2xl font-bold">
             {profile.name ?? profile.login}{' '}
             <a href={profile.htmlUrl} target="_blank" rel="noreferrer" className="link link-hover text-base font-normal text-base-content/60">
               @{profile.login}
@@ -171,7 +167,7 @@ export default function DashboardPage() {
             {quota && ` · API quota ${quota.remaining}/${quota.limit} left`}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button className="btn btn-sm btn-outline" onClick={() => void loadUser(username, true)} disabled={loading}>
             {loading ? <span className="loading loading-spinner loading-xs" /> : 'Refresh'}
           </button>
@@ -211,7 +207,14 @@ export default function DashboardPage() {
         <div className="card bg-base-200 shadow-sm lg:col-span-3">
           <div className="card-body p-4">
             <h2 className="card-title text-base">Deploy frequency — last 12 weeks</h2>
-            <DeployChart data={derived.freq} />
+            {snap.runs.length === 0 ? (
+              <p className="py-8 text-center text-sm text-base-content/60">
+                No workflow runs loaded — these repos may not use GitHub Actions,
+                so there is no deploy history to chart yet.
+              </p>
+            ) : (
+              <DeployChart data={derived.freq} />
+            )}
             <p className="text-xs text-base-content/50">
               Deploys = successful workflow runs with “deploy” or “pages” in the name,
               from the {snap.runRepos.length} repos whose runs were loaded.
@@ -221,7 +224,13 @@ export default function DashboardPage() {
         <div className="card bg-base-200 shadow-sm lg:col-span-2">
           <div className="card-body p-4">
             <h2 className="card-title text-base">Languages (by repo size)</h2>
-            <LanguageDonut data={derived.langs} />
+            {derived.langs.length === 0 ? (
+              <p className="py-8 text-center text-sm text-base-content/60">
+                No language data — no repositories with a detected language yet.
+              </p>
+            ) : (
+              <LanguageDonut data={derived.langs} />
+            )}
           </div>
         </div>
       </section>
@@ -229,7 +238,13 @@ export default function DashboardPage() {
       <section className="card mt-6 bg-base-200 shadow-sm">
         <div className="card-body p-4">
           <h2 className="card-title text-base">Public activity — last 26 weeks</h2>
-          <Heatmap cells={derived.heat} />
+          {snap.events.length === 0 ? (
+            <p className="py-6 text-center text-sm text-base-content/60">
+              No recent public activity in GitHub's events feed for this user.
+            </p>
+          ) : (
+            <Heatmap cells={derived.heat} />
+          )}
           <p className="text-xs text-base-content/50">
             From GitHub's public events feed (most recent ~100 events; older activity may not appear).
           </p>
@@ -240,7 +255,7 @@ export default function DashboardPage() {
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-xl font-bold">Repositories</h2>
           <input
-            className="input input-bordered input-sm ml-auto w-44"
+            className="input input-bordered input-sm w-full min-w-36 flex-1 sm:ml-auto sm:w-44 sm:flex-none"
             placeholder="Filter by name…"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
@@ -259,7 +274,20 @@ export default function DashboardPage() {
             <RepoCard key={repo.id} repo={repo} run={derived.latest.get(repo.name)} now={now} username={profile.login} />
           ))}
         </div>
-        {derived.repos.length === 0 && <p className="mt-4 text-base-content/60">No repositories match that filter.</p>}
+        {snap.repos.length === 0 ? (
+          <EmptyState icon="🗂️" title="No public repositories">
+            <p>
+              {profile.login} has no public repositories to show.
+              {snap.authenticated
+                ? ' Private repos appear only if the saved token can access them.'
+                : ' Adding a read-only token in Settings can reveal private repos you own.'}
+            </p>
+          </EmptyState>
+        ) : derived.repos.length === 0 ? (
+          <EmptyState icon="🔍" title="No matches">
+            <p>No repositories match “{filter}”. Try a shorter filter.</p>
+          </EmptyState>
+        ) : null}
       </section>
 
       <footer className="mt-10 text-xs leading-relaxed text-base-content/50">
@@ -270,7 +298,7 @@ export default function DashboardPage() {
         </p>
         <p className="mt-1">
           Data: GitHub REST API, cached in your browser. Share this dashboard:{' '}
-          <code>{`${window.location.origin}/gh-nexus/u/${profile.login}`}</code>
+          <code className="break-all">{`${window.location.origin}/gh-nexus/u/${profile.login}`}</code>
         </p>
       </footer>
     </main>

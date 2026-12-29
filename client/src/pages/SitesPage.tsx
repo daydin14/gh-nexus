@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import UserShell, { fmtAgo, fmtDuration } from '../components/UserShell';
+import { EmptyState, TableSkeleton } from '../components/placeholders';
 import { medianCycleTimeSec, sitesBoard } from '../lib/metrics';
 import { exportDeploymentsCsv } from '../lib/storage';
 import type { Snapshot } from '../lib/types';
@@ -77,14 +78,20 @@ function SitesBoard({ snap, username }: { snap: Snapshot; username: string }) {
       </section>
 
       {deploymentsLoading && !bundle ? (
-        <div className="py-16 text-center">
-          <span className="loading loading-spinner loading-lg" />
-          <p className="mt-4 text-base-content/70">Loading deployments from GitHub…</p>
-        </div>
+        <>
+          <TableSkeleton rows={6} label="Loading deployments from GitHub" />
+          <p className="mt-3 text-center text-sm text-base-content/60">
+            Loading deployments from GitHub…
+          </p>
+        </>
       ) : rows.length === 0 ? (
-        <p className="mt-8 text-base-content/70">
-          No Pages sites, homepages, or deployment records found for {username}.
-        </p>
+        <EmptyState icon="🌐" title="No sites or deployments">
+          <p>
+            No GitHub Pages sites, homepages, or deployment records were found
+            for {username}. Sites appear here once a repo publishes Pages or
+            records a deployment.
+          </p>
+        </EmptyState>
       ) : (
         <section className="mt-8">
           <div className="flex flex-wrap items-center gap-2">
@@ -96,7 +103,7 @@ function SitesBoard({ snap, username }: { snap: Snapshot; username: string }) {
             )}
           </div>
           <div className="mt-3 overflow-x-auto rounded-box bg-base-200 shadow-sm">
-            <table className="table table-sm">
+            <table className="table table-sm min-w-[640px]">
               <thead>
                 <tr>
                   <th>Repo</th><th>Environment</th><th>Status</th>
@@ -132,7 +139,9 @@ function SitesBoard({ snap, username }: { snap: Snapshot; username: string }) {
             </table>
           </div>
           <p className="mt-2 text-xs leading-relaxed text-base-content/50">
-            Status and live URL come from each environment's latest deployment status.
+            {bundle?.statusesComplete
+              ? 'Token mode: status and live URL were fetched for every deployment.'
+              : 'Status and live URL come from each environment\'s latest deployment; save a token in Settings to load statuses for every deployment.'}
             Push-to-live = head-commit time of the matching deploy run → deployment success
             time; shown only where a matching run was loaded. Repos with a Pages site but no
             deployment records are listed with unknown status.
