@@ -5,17 +5,17 @@ metrics across their repositories, GitHub Pages sites, Actions runs, and
 deployments. No login, no backend. Optional personal access token unlocks
 private repos, traffic, and a 5,000/hr rate limit.
 
-Status: Phases 1–3 + polish merged + live 2026-12-29
-(https://daydin14.github.io/gh-nexus/, v0.3.0). Phase 4 v0.4.0 built
+Status: Phases 1–4 + polish merged + live 2026-12-29
+(https://daydin14.github.io/gh-nexus/, v0.4.0). Phase 5 v0.5.0 built
 locally 2026-12-29 — awaiting branch/PR + deploy.
 Decisions locked by David 2026-12-29: name **gh-nexus**, repo
 https://github.com/daydin14/gh-nexus (created by David), username-first with
 optional token field in Phase 1, **Recharts**, **PWA**, **blank lookup**
 landing, Phase 1 scope as specced. David generated a read-only fine-grained
 PAT (Actions, Artifact metadata, Contents, Deployments, Environments, Issues,
-Pages, Pull Requests, Metadata — all Read; Secrets/Variables/Webhooks/
-Workflows write removed at Muse's suggestion). Token lives only in his
-browser localStorage.
+Pages, Pull Requests, Dependabot alerts, Metadata — all Read;
+Secrets/Variables/Webhooks/Workflows write removed at Muse's suggestion).
+Token lives only in his browser localStorage.
 Workflow: spec → decisions → phased branch + PR per phase, David reviews/merges,
 manual-upload files zipped, live smoke test after deploy.
 
@@ -132,12 +132,19 @@ Repo: new GitHub repo created by David; Pages deploy via Actions.
   year-in-review `/u/:username/year/:year` with data-window limits stated
   in-app; repo filters (language/topic/visibility/archived/text) and sorts
   (pushed/stars/health/size/name) persisted per user.
-- **Phase 5 (planned).** Gists, starred-repo breakdown, followers explorer,
-  true contribution calendar (GraphQL, token mode), Dependabot/security
-  alert counts, release download counts.
+- **Phase 5 — Gists, starred, people, calendar, alerts, releases.**
+  Recent gists on overview (secret gists token-owner only, hidden in
+  public view); starred board `/u/:username/starred` (starred-at dates,
+  language/topic breakdown, caps noted); people explorer
+  `/u/:username/people` (mutuals/one-way within loaded lists, 300 caps);
+  true contribution calendar via GraphQL with year selector (token mode;
+  hidden in public view because counts can include private
+  contributions); Dependabot open-alert counts by severity (token owner,
+  needs-attention integration, repo detail section, labeled
+  disabled/no-permission states, hidden in public view); release asset
+  download counts on repo detail + on-demand aggregate on overview.
 - **Phase 6 (planned).** Multi-account watchlist, in-tab workflow-failure
-  alerts (polling; no backend), embeddable README badge (tiny worker —
-  explicit exception to the no-backend constraint, decision required).
+  alerts (polling; no backend).
 
 ## Verification plan
 
