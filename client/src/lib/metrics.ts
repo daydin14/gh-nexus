@@ -575,3 +575,283 @@ export function parseBilling(data: unknown): BillingSummary {
 export function unreadCount(items: NotificationItem[]): number {
   return items.filter((n) => n.unread).length;
 }
+
+/* ---------------- Phase 4: private visibility, compare, year, filters ---------------- */
+
+/** Names (and full names) of private repos in a snapshot. */
+export function privateRepoNames(snap: Snapshot): Set<string> {
+  const names = new Set<string>();
+  for (const r of snap.repos) {
+    if (r.private) {
+      names.add(r.name.toLowerCase());
+      names.add(r.fullName.toLowerCase());
+    }
+  }
+  return names;
+}
+
+/**
+ * Data-layer private-repo filtering. When `showPrivate` is false, returns a
+ * snapshot with private repos, their workflow runs, their events, and their
+ * run-repo entries removed, so every chart, KPI, board, and export built on
+ * it is public-only. When true, returns the snapshot unchanged.
+ */
+export function applyPrivateVisibility(snap: Snapshot, showPrivate: boolean): Snapshot {
+  if (showPrivate || !snap.repos.some((r) => r.private)) return snap;
+  const priv = privateRepoNames(snap);
+  const isPrivateRef = (ref: string) => priv.has(ref.toLowerCase());
+  return {
+    ...snap,
+    repos: snap.repos.filter((r) => !r.private),
+    runs: snap.runs.filter((r) => !isPrivateRef(r.repo)),
+    events: snap.events.filter((e) => !isPrivateRef(e.repo)),
+    runRepos: snap.runRepos.filter((name) => !isPrivateRef(name)),
+    includesPrivate: false,
+  };
+}
+
+/** Remove deployments belonging to private repos (public view). */
+export function filterDeployments(deployments: Deployment[], priv: Set<string>): Deployment[] {
+  if (priv.size === 0) return deployments;
+  return deployments.filter((d) => !priv.has(d.repo.toLowerCase()));
+}
+
+/** Remove traffic rows belonging to private repos (public view). */
+export function filterTraffic(repos: RepoTraffic[], priv: Set<string>): RepoTraffic[] {
+  if (priv.size === 0) return repos;
+  return repos.filter((r) => !priv.has(r.repo.toLowerCase()));
+}
+
+/** Remove PRs targeting private repos owned by `username` (public view). */
+export function filterPrItems(items: PrItem[], priv: Set<string>): PrItem[] {
+  if (priv.size === 0) return items;
+  return items.filter((p) => !priv.has(p.repoFullName.toLowerCase()));
+}
+
+export interface CompareStats {
+  username: string;
+  repos: number;
+  stars: number;
+  followers: number;
+  following: number;
+  deploys30: number;
+  ciSuccess: number | null;
+  streak: number;
+  medianRunSec: number | null;
+  languages: LanguageSlice[];
+  freq: WeekBucket[];
+  accountYears: number;
+}
+
+/** Headline stats for one side of compare mode, from a (visibility-filtered) snapshot. */
+export function compareStats(snap: Snapshot, now: Date): CompareStats {
+  return {
+    username: snap.username,
+    repos: snap.repos.length,
+    stars: totalStars(snap.repos),
+    followers: snap.profile.followers,
+    following: snap.profile.following,
+    deploys30: deploysInLastDays(snap.runs, 30, now),
+    ciSuccess: ciSuccessRate(snap.runs),
+    streak: shippingStreak(snap.events, snap.runs, now),
+    medianRunSec: medianDurationSec(snap.runs),
+    languages: languageBreakdown(snap.repos),
+    freq: deployFrequency(snap.runs, 12, now),
+    accountYears: Math.max(
+      0,
+      Math.floor((now.getTime() - Date.parse(snap.profile.createdAt)) / (365.25 * DAY)),
+    ),
+  };
+}
+
+/** Which side wins a metric: 'a' | 'b' | 'tie' (nulls never win). */
+export function compareWinner(
+  a: number | null,
+  b: number | null,
+  higherBetter = true,
+): 'a' | 'b' | 'tie' {
+  if (a === null && b === null) return 'tie';
+  if (a === null) return 'b';
+  if (b === null) return 'a';
+  if (a === b) return 'tie';
+  const aWins = higherBetter ? a > b : a < b;
+  return aWins ? 'a' : 'b';
+}
+
+export interface YearStats {
+  year: number;
+  deploys: number;
+  runs: number;
+  ciSuccess: number | null;
+  activeDays: number;
+  longestStreak: number;
+  busiestMonth: { month: number; label: string; activity: number } | null;
+  monthly: { month: number; label: string; deploys: number; runs: number; events: number }[];
+  topRepo: { repo: string; deploys: number; runs: number } | null;
+  reposCreated: number;
+  prsMerged: number | null;
+  prsOpened: number | null;
+  /** Language share (by repo size) among repos pushed in the year vs before it. */
+  languageShift: { language: string; yearShare: number; beforeShare: number }[];
+  /** Honest limits of the loaded data window. */
+  notes: string[];
+}
+
+const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * Year-in-review from the loaded snapshot (+ PR bundle when available).
+ * Runs/events only cover what the sync loaded (recent runs per repo, ~100
+ * public events), so counts are floors, not lifetime totals — notes say so.
+ */
+export function yearInReview(
+  snap: Snapshot,
+  year: number,
+  prItems: PrItem[] | null,
+): YearStats {
+  const inYear = (iso: string) => new Date(iso).getUTCFullYear() === year;
+  const runs = snap.runs.filter((r) => inYear(r.createdAt));
+  const events = snap.events.filter((e) => inYear(e.createdAt));
+  const deploys = successfulDeploys(runs).length;
+
+  const monthly = MONTH_LABELS.map((label, month) => ({
+    month,
+    label,
+    deploys: successfulDeploys(runs).filter((r) => new Date(r.createdAt).getUTCMonth() === month).length,
+    runs: runs.filter((r) => new Date(r.createdAt).getUTCMonth() === month).length,
+    events: events.filter((e) => new Date(e.createdAt).getUTCMonth() === month).length,
+  }));
+  const busiest = [...monthly].sort(
+    (a, b) => b.runs + b.events - (a.runs + a.events),
+  )[0];
+  const busiestMonth =
+    busiest && busiest.runs + busiest.events > 0
+      ? { month: busiest.month, label: busiest.label, activity: busiest.runs + busiest.events }
+      : null;
+
+  const activeDaySet = new Set<string>();
+  for (const r of runs) activeDaySet.add(r.createdAt.slice(0, 10));
+  for (const e of events) activeDaySet.add(e.createdAt.slice(0, 10));
+  const sortedDays = [...activeDaySet].sort();
+  let longestStreak = 0;
+  let current = 0;
+  let prev: number | null = null;
+  for (const day of sortedDays) {
+    const t = Date.parse(day);
+    current = prev !== null && t - prev === DAY ? current + 1 : 1;
+    longestStreak = Math.max(longestStreak, current);
+    prev = t;
+  }
+
+  const byRepo = new Map<string, { repo: string; deploys: number; runs: number }>();
+  for (const r of runs) {
+    const entry = byRepo.get(r.repo) ?? { repo: r.repo, deploys: 0, runs: 0 };
+    entry.runs += 1;
+    if (r.conclusion === 'success' && isDeployRun(r)) entry.deploys += 1;
+    byRepo.set(r.repo, entry);
+  }
+  const topRepo =
+    [...byRepo.values()].sort((a, b) => b.deploys - a.deploys || b.runs - a.runs)[0] ?? null;
+
+  const share = (repos: Repo[]) => {
+    const slices = languageBreakdown(repos);
+    const total = slices.reduce((s, x) => s + x.sizeKb, 0);
+    return new Map(slices.map((x) => [x.language, total ? Math.round((x.sizeKb / total) * 100) : 0]));
+  };
+  const yearShare = share(snap.repos.filter((r) => inYear(r.pushedAt)));
+  const beforeShare = share(
+    snap.repos.filter((r) => new Date(r.pushedAt).getUTCFullYear() < year),
+  );
+  const languageShift = [...new Set([...yearShare.keys(), ...beforeShare.keys()])]
+    .map((language) => ({
+      language,
+      yearShare: yearShare.get(language) ?? 0,
+      beforeShare: beforeShare.get(language) ?? 0,
+    }))
+    .sort((a, b) => b.yearShare - a.yearShare)
+    .slice(0, 6);
+
+  return {
+    year,
+    deploys,
+    runs: runs.length,
+    ciSuccess: ciSuccessRate(runs),
+    activeDays: activeDaySet.size,
+    longestStreak,
+    busiestMonth,
+    monthly,
+    topRepo,
+    reposCreated: snap.repos.filter((r) => inYear(r.createdAt)).length,
+    prsMerged: prItems ? prItems.filter((p) => p.mergedAt && inYear(p.mergedAt)).length : null,
+    prsOpened: prItems ? prItems.filter((p) => inYear(p.createdAt)).length : null,
+    languageShift,
+    notes: [
+      'Counts come from the loaded snapshot: recent workflow runs per repo and the most recent ~100 public events, so older activity in the year may be missing — treat totals as a floor.',
+      prItems
+        ? 'PR counts cover the most recent 100 authored PRs from search.'
+        : 'PR counts load from the pull-request data when available.',
+    ],
+  };
+}
+
+export type RepoSortKey = 'pushed' | 'stars' | 'health' | 'name' | 'size';
+
+export interface RepoFilters {
+  text: string;
+  language: string; // '' = all
+  topic: string; // '' = all
+  visibility: 'all' | 'public' | 'private';
+  archived: 'all' | 'active' | 'archived';
+  sort: RepoSortKey;
+}
+
+export const DEFAULT_REPO_FILTERS: RepoFilters = {
+  text: '',
+  language: '',
+  topic: '',
+  visibility: 'all',
+  archived: 'all',
+  sort: 'pushed',
+};
+
+/** Filter + sort repos for the overview grid. Pure; persisted by the caller. */
+export function filterRepos(
+  repos: Repo[],
+  filters: RepoFilters,
+  latest: Map<string, WorkflowRun>,
+  now: Date,
+): Repo[] {
+  const text = filters.text.trim().toLowerCase();
+  return repos
+    .filter((r) => {
+      if (text && !`${r.name} ${r.description ?? ''}`.toLowerCase().includes(text)) return false;
+      if (filters.language && (r.language ?? 'Other') !== filters.language) return false;
+      if (filters.topic && !r.topics.includes(filters.topic)) return false;
+      if (filters.visibility === 'public' && r.private) return false;
+      if (filters.visibility === 'private' && !r.private) return false;
+      if (filters.archived === 'active' && r.archived) return false;
+      if (filters.archived === 'archived' && !r.archived) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      switch (filters.sort) {
+        case 'stars': return b.stars - a.stars || a.name.localeCompare(b.name);
+        case 'name': return a.name.localeCompare(b.name);
+        case 'size': return b.sizeKb - a.sizeKb || a.name.localeCompare(b.name);
+        case 'health':
+          return healthScore(b, latest.get(b.name), now) - healthScore(a, latest.get(a.name), now);
+        default: return Date.parse(b.pushedAt) - Date.parse(a.pushedAt);
+      }
+    });
+}
+
+/** Distinct languages/topics present, for filter dropdowns. */
+export function repoFilterOptions(repos: Repo[]): { languages: string[]; topics: string[] } {
+  const languages = new Set<string>();
+  const topics = new Set<string>();
+  for (const r of repos) {
+    languages.add(r.language ?? 'Other');
+    for (const t of r.topics) topics.add(t);
+  }
+  return { languages: [...languages].sort(), topics: [...topics].sort() };
+}
