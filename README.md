@@ -46,6 +46,21 @@ on the root URL).
   raises the rate limit but sees public data only, with a note saying so.
 - Settings shows token status (owner, scopes when GitHub exposes them,
   remaining quota), token removal, and clear-all-local-data
+- **Private-repo toggle**: eye button on the dashboard header (and a switch
+  in Settings) flips between token-owner view and a public view that
+  excludes private repos from every chart, KPI, board, and export — safe
+  for screensharing and demos
+- **Compare mode** (`/gh-nexus/compare/<a>/<b>`): two users side by side —
+  KPIs with per-metric winners, deploy frequency, language donuts.
+  Shareable; private data only ever counts on the token owner's own side
+  while the toggle is on
+- **Share card**: one-click downloadable PNG summary card (avatar, headline
+  stats, language bar), drawn locally on a canvas; respects public view
+- **Year in review** (`/gh-nexus/u/<username>/year/<year>`): deploys,
+  busiest month, longest streak, top repo, PRs merged, language shift —
+  with the loaded-data window limits stated on the page
+- **Repo filters**: language, topic, visibility, archived status, text
+  search, and sorts (pushed/stars/health/size/name), remembered per user
 
 ## How the data works
 
@@ -94,8 +109,13 @@ npm run preview    # serve the production build
 
 ## Roadmap
 
-- Phase 3 (token power-ups) is in: private repos, traffic, Pages build
-  status, Actions minutes, notifications. Ideas beyond that: contribution
-  graph from the GraphQL API, multi-user comparison, scheduled snapshots.
+- Phase 4 is in: private-repo toggle, compare mode, share card, year in
+  review, repo filter upgrades.
+- Phase 5 (planned): gists, starred-repo breakdown, followers explorer,
+  true contribution calendar (GraphQL, token mode), security-alert counts,
+  release download counts.
+- Phase 6 (planned): multi-account watchlist, in-tab workflow-failure
+  alerts, embeddable README badge (needs a tiny worker — the one feature
+  that would break the no-backend rule, so it is an explicit decision).
 
 Spec: [SPEC.md](SPEC.md).
