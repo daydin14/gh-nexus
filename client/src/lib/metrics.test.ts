@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   activityHeatmap,
   aggregatePrStats,
+  aggregateTraffic,
   ciSuccessRate,
   currentlyFailing,
   cycleTimeSec,
@@ -11,13 +12,21 @@ import {
   languageBreakdown,
   medianCycleTimeSec,
   medianDurationSec,
+  mergeRepos,
   needsAttention,
+  parseBilling,
+  tokenOwnerMatches,
+  unreadCount,
+  workflowTimingTotals,
   shippingStreak,
   sitesBoard,
   successTrend,
   workflowStats,
 } from './metrics';
-import type { Deployment, GhEvent, PrItem, Repo, Snapshot, WorkflowRun } from './types';
+import type {
+  Deployment, GhEvent, NotificationItem, PrItem, Repo, RepoTraffic,
+  Snapshot, WorkflowRun,
+} from './types';
 
 const NOW = new Date('2026-12-29T12:00:00Z'); // a Tuesday
 
@@ -302,5 +311,98 @@ describe('deploymentStatusTargets (token-aware status fetching)', () => {
   it('handles empty input', () => {
     expect(deploymentStatusTargets([], null)).toEqual([]);
     expect(deploymentStatusTargets([], 'tok')).toEqual([]);
+  });
+});
+
+describe('Phase 3: tokenOwnerMatches / mergeRepos', () => {
+  it('matches case-insensitively, rejects mismatch and null', () => {
+    expect(tokenOwnerMatches('OctoCat', 'octocat')).toBe(true);
+    expect(tokenOwnerMatches('octocat', 'someone-else')).toBe(false);
+    expect(tokenOwnerMatches(null, 'octocat')).toBe(false);
+    expect(tokenOwnerMatches(undefined, 'octocat')).toBe(false);
+  });
+  it('dedupes by id with owner listing winning, sorts by pushed desc', () => {
+    const pub = [
+      repo({ id: 1, name: 'a', pushedAt: '2026-12-01T00:00:00Z' }),
+      repo({ id: 2, name: 'b', pushedAt: '2026-12-03T00:00:00Z', private: false }),
+    ];
+    const owned = [
+      repo({ id: 2, name: 'b', pushedAt: '2026-12-03T00:00:00Z', private: true }),
+      repo({ id: 3, name: 'secret', pushedAt: '2026-12-02T00:00:00Z', private: true }),
+    ];
+    const merged = mergeRepos(pub, owned);
+    expect(merged.map((r) => r.name)).toEqual(['b', 'secret', 'a']);
+    expect(merged.find((r) => r.id === 2)?.private).toBe(true);
+    expect(merged.filter((r) => r.private)).toHaveLength(2);
+  });
+  it('handles empty owner list', () => {
+    expect(mergeRepos([repo({ id: 1 })], [])).toHaveLength(1);
+    expect(mergeRepos([], [])).toEqual([]);
+  });
+});
+
+describe('Phase 3: aggregateTraffic', () => {
+  const traffic = (partial: Partial<RepoTraffic>): RepoTraffic => ({
+    repo: 'demo',
+    views: { count: 0, uniques: 0, days: [] },
+    clones: { count: 0, uniques: 0, days: [] },
+    referrers: [], paths: [], ...partial,
+  });
+  it('totals views/clones, ranks top by views, excludes errored repos', () => {
+    const agg = aggregateTraffic([
+      traffic({ repo: 'a', views: { count: 100, uniques: 40, days: [] }, clones: { count: 10, uniques: 5, days: [] } }),
+      traffic({ repo: 'b', views: { count: 250, uniques: 90, days: [] }, clones: { count: 3, uniques: 3, days: [] } }),
+      traffic({ repo: 'c', views: { count: 999, uniques: 999, days: [] }, error: 'no push access' }),
+    ]);
+    expect(agg.totalViews).toBe(350);
+    expect(agg.totalViewUniques).toBe(130);
+    expect(agg.totalClones).toBe(13);
+    expect(agg.reposWithTraffic).toBe(2);
+    expect(agg.topByViews.map((t) => t.repo)).toEqual(['b', 'a']);
+  });
+  it('handles empty input', () => {
+    expect(aggregateTraffic([])).toMatchObject({ totalViews: 0, topByViews: [] });
+  });
+});
+
+describe('Phase 3: workflowTimingTotals / parseBilling / unreadCount', () => {
+  it('sums wall-clock minutes per workflow, skipping null durations', () => {
+    const timing = workflowTimingTotals([
+      run({ repo: 'a', workflowName: 'CI', durationSec: 600 }),
+      run({ repo: 'a', workflowName: 'CI', durationSec: 300 }),
+      run({ repo: 'b', workflowName: 'Deploy', durationSec: 120 }),
+      run({ repo: 'b', workflowName: 'Deploy', durationSec: null }),
+    ]);
+    expect(timing.totalMinutes).toBe(17);
+    expect(timing.byWorkflow[0]).toMatchObject({ repo: 'a', workflowName: 'CI', runs: 2, totalMinutes: 15 });
+    expect(workflowTimingTotals([]).totalMinutes).toBe(0);
+  });
+  it('parses a billing payload with breakdown', () => {
+    const summary = parseBilling({
+      total_minutes_used: 1234, included_minutes: 2000, total_paid_minutes_used: 0,
+      minutes_used_breakdown: { UBUNTU: 1000, MACOS: 234, WINDOWS: 'x' },
+    });
+    expect(summary.available).toBe(true);
+    expect(summary.totalMinutesUsed).toBe(1234);
+    expect(summary.breakdown).toEqual([
+      { product: 'UBUNTU', minutes: 1000 },
+      { product: 'MACOS', minutes: 234 },
+    ]);
+  });
+  it('degrades to unavailable on missing/malformed billing data', () => {
+    for (const bad of [null, undefined, {}, { total_minutes_used: 'lots' }, 'nope']) {
+      const summary = parseBilling(bad);
+      expect(summary.available).toBe(false);
+      expect(summary.totalMinutesUsed).toBeNull();
+      expect(summary.note.length).toBeGreaterThan(0);
+    }
+  });
+  it('counts unread notifications', () => {
+    const item = (unread: boolean): NotificationItem => ({
+      id: '1', reason: 'mention', unread, updatedAt: '2026-12-29T00:00:00Z',
+      title: 't', type: 'Issue', repoFullName: 'u/demo', url: null,
+    });
+    expect(unreadCount([item(true), item(false), item(true)])).toBe(2);
+    expect(unreadCount([])).toBe(0);
   });
 });

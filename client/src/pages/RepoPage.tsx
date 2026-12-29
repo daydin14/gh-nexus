@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { RunDurationChart } from '../components/charts';
+import { RunDurationChart, TrafficChart } from '../components/charts';
 import UserShell, { fmtAgo, fmtDuration } from '../components/UserShell';
 import { EmptyState, TableSkeleton } from '../components/placeholders';
 import { ciSuccessRate, cycleTimeSec, healthScore, medianDurationSec } from '../lib/metrics';
@@ -202,6 +202,91 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
               </ul>
             )}
           </div>
+        </div>
+      </section>
+
+      {detail?.pagesBuild && (
+        <section className="card mt-6 bg-base-200 shadow-sm">
+          <div className="card-body p-4">
+            <h2 className="card-title text-base">GitHub Pages build</h2>
+            <p className="text-sm">
+              Latest build:{' '}
+              <span className={`badge badge-sm ${
+                detail.pagesBuild.status === 'built' ? 'badge-success'
+                : detail.pagesBuild.status === 'errored' ? 'badge-error'
+                : 'badge-warning'
+              }`}>{detail.pagesBuild.status ?? 'unknown'}</span>
+              {detail.pagesBuild.durationSec !== null && ` · took ${fmtDuration(detail.pagesBuild.durationSec)}`}
+              {detail.pagesBuild.updatedAt && ` · ${fmtAgo(detail.pagesBuild.updatedAt)}`}
+            </p>
+            {detail.pagesBuild.error && (
+              <p className="text-sm text-error">{detail.pagesBuild.error}</p>
+            )}
+          </div>
+        </section>
+      )}
+
+      <section className="card mt-6 bg-base-200 shadow-sm">
+        <div className="card-body p-4">
+          <h2 className="card-title text-base">Traffic — last 14 days</h2>
+          {!detail ? (
+            <div className="space-y-3" role="status" aria-label="Loading traffic">
+              <div className="skeleton h-24 w-full" />
+            </div>
+          ) : !detail.traffic ? (
+            <p className="text-sm text-base-content/60">
+              Traffic needs a saved token with push access to this repo —
+              add one in Settings. GitHub only reports the last 14 days.
+            </p>
+          ) : detail.traffic.error ? (
+            <p className="text-sm text-base-content/60">{detail.traffic.error}</p>
+          ) : (
+            <>
+              <p className="text-sm">
+                <strong>{detail.traffic.views.count}</strong> views
+                ({detail.traffic.views.uniques} unique) ·{' '}
+                <strong>{detail.traffic.clones.count}</strong> clones
+                ({detail.traffic.clones.uniques} unique)
+              </p>
+              <TrafficChart traffic={detail.traffic} />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <h3 className="text-sm font-semibold">Top referrers</h3>
+                  {detail.traffic.referrers.length === 0 ? (
+                    <p className="text-sm text-base-content/60">No referrers recorded.</p>
+                  ) : (
+                    <ul className="space-y-1 text-sm">
+                      {detail.traffic.referrers.slice(0, 5).map((r) => (
+                        <li key={r.referrer} className="flex justify-between gap-2">
+                          <span className="min-w-0 truncate">{r.referrer}</span>
+                          <span className="text-base-content/60">{r.count} · {r.uniques} unique</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold">Popular paths</h3>
+                  {detail.traffic.paths.length === 0 ? (
+                    <p className="text-sm text-base-content/60">No popular paths recorded.</p>
+                  ) : (
+                    <ul className="space-y-1 text-sm">
+                      {detail.traffic.paths.slice(0, 5).map((pp) => (
+                        <li key={pp.path} className="flex justify-between gap-2">
+                          <span className="min-w-0 truncate" title={pp.title}>{pp.path}</span>
+                          <span className="text-base-content/60">{pp.count} · {pp.uniques} unique</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+          <p className="text-xs text-base-content/50">
+            GitHub's traffic window is 14 days; older data is not available
+            through the API.
+          </p>
         </div>
       </section>
 

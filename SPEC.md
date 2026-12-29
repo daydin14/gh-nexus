@@ -5,11 +5,9 @@ metrics across their repositories, GitHub Pages sites, Actions runs, and
 deployments. No login, no backend. Optional personal access token unlocks
 private repos, traffic, and a 5,000/hr rate limit.
 
-Status: Phase 1 + Phase 2 merged + live 2026-12-29
-(https://daydin14.github.io/gh-nexus/). Polish pass v0.2.1 built locally
-2026-12-29: lazy chart routes (landing loads without Recharts), token-aware
-deployment statuses, loading skeletons, empty states, narrow-screen fixes —
-awaiting branch/PR + deploy.
+Status: Phase 1 + Phase 2 + polish v0.2.1 merged + live 2026-12-29
+(https://daydin14.github.io/gh-nexus/). Phase 3 v0.3.0 (token power-ups)
+built locally 2026-12-29 — awaiting branch/PR + deploy.
 Decisions locked by David 2026-12-29: name **gh-nexus**, repo
 https://github.com/daydin14/gh-nexus (created by David), username-first with
 optional token field in Phase 1, **Recharts**, **PWA**, **blank lookup**
@@ -117,9 +115,13 @@ Repo: new GitHub repo created by David; Pages deploy via Actions.
 - **Phase 2 — Actions + Deployments depth.** Cross-repo Actions board,
   flaky/slow workflow detection, deployments/sites board with cycle time,
   repo detail pages, PR stats (merge rate, time-to-merge, OSS contributions).
-- **Phase 3 — Token power-ups.** Optional PAT flow, private repos, traffic
-  charts, Pages build status, Actions minutes, notifications summary.
-  (Token UI can land in Phase 1 if David prefers — decision below.)
+- **Phase 3 — Token power-ups.** Private repos merged only when the saved
+  token's owner matches the looked-up user (mismatch = public data + note);
+  14-day traffic per repo + overview aggregate; Pages build status on sites
+  board + repo detail; Actions billed minutes with run-time-totals fallback;
+  read-only notifications summary; Settings token-status panel, token
+  removal, clear-all-local-data. Exports include traffic/notifications/
+  billing when loaded and never include the token.
 
 ## Verification plan
 

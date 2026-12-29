@@ -1,4 +1,7 @@
-import type { DeploymentsBundle, PrBundle, RepoDetail, Snapshot } from './types';
+import type {
+  BillingBundle, DeploymentsBundle, NotificationsBundle, PrBundle,
+  RepoDetail, Snapshot, TrafficBundle,
+} from './types';
 
 const SETTINGS_KEY = 'gh-nexus:settings';
 const RECENTS_KEY = 'gh-nexus:recents';
@@ -99,6 +102,22 @@ export const savePrBundle = (b: PrBundle) => saveBundle(bundleKey('prs', b.usern
 export const loadRepoDetail = (u: string, r: string) => loadBundle<RepoDetail>(repoDetailKey(u, r));
 export const saveRepoDetail = (d: RepoDetail) => saveBundle(repoDetailKey(d.username, d.repo), d);
 
+/* Phase 3 lazy bundles. */
+export const loadTraffic = (u: string) => loadBundle<TrafficBundle>(bundleKey('traffic', u));
+export const saveTraffic = (b: TrafficBundle) => saveBundle(bundleKey('traffic', b.username), b);
+export const loadNotifications = () => loadBundle<NotificationsBundle>('gh-nexus:notifications');
+export const saveNotifications = (b: NotificationsBundle) => saveBundle('gh-nexus:notifications', b);
+export const loadBilling = (u: string) => loadBundle<BillingBundle>(bundleKey('billing', u));
+export const saveBilling = (b: BillingBundle) => saveBundle(bundleKey('billing', b.username), b);
+
+/** Remove everything gh-nexus stored: token, theme, recents, all caches. */
+export function clearAllLocalData(): void {
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const key = localStorage.key(i);
+    if (key?.startsWith('gh-nexus:')) localStorage.removeItem(key);
+  }
+}
+
 export function loadRecents(): string[] {
   try {
     const raw = localStorage.getItem(RECENTS_KEY);
@@ -132,9 +151,9 @@ export function exportReposCsv(snap: Snapshot): void {
     const s = v === null ? '' : String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const header = 'name,language,stars,forks,open_issues,has_pages,homepage,license,pushed_at,created_at,archived,url';
+  const header = 'name,language,stars,forks,open_issues,has_pages,homepage,license,pushed_at,created_at,archived,private,url';
   const rows = snap.repos.map((r) =>
-    [r.name, r.language, r.stars, r.forks, r.openIssues, r.hasPages, r.homepage, r.license, r.pushedAt, r.createdAt, r.archived, r.htmlUrl]
+    [r.name, r.language, r.stars, r.forks, r.openIssues, r.hasPages, r.homepage, r.license, r.pushedAt, r.createdAt, r.archived, r.private, r.htmlUrl]
       .map(esc).join(','),
   );
   download(`gh-nexus-${snap.username}-repos.csv`, [header, ...rows].join('\n'), 'text/csv');
@@ -172,14 +191,35 @@ export function exportPrsCsv(bundle: PrBundle): void {
   download(`gh-nexus-${bundle.username}-prs.csv`, [header, ...rows].join('\n'), 'text/csv');
 }
 
-/** Full export: snapshot plus any Phase 2 bundles already loaded. */
+/**
+ * Full export: snapshot plus any lazy bundles already loaded.
+ * The saved token is never part of any bundle and is never exported —
+ * bundles are built field-by-field in the API layer, settings stay out.
+ */
 export function exportAllJson(
   snap: Snapshot,
-  extras: { deployments?: DeploymentsBundle | null; prs?: PrBundle | null },
+  extras: {
+    deployments?: DeploymentsBundle | null;
+    prs?: PrBundle | null;
+    traffic?: TrafficBundle | null;
+    notifications?: NotificationsBundle | null;
+    billing?: BillingBundle | null;
+  },
 ): void {
   download(
     `gh-nexus-${snap.username}.json`,
-    JSON.stringify({ snapshot: snap, deployments: extras.deployments ?? null, pullRequests: extras.prs ?? null }, null, 2),
+    JSON.stringify(
+      {
+        snapshot: snap,
+        deployments: extras.deployments ?? null,
+        pullRequests: extras.prs ?? null,
+        traffic: extras.traffic ?? null,
+        notifications: extras.notifications ?? null,
+        billing: extras.billing ?? null,
+      },
+      null,
+      2,
+    ),
     'application/json',
   );
 }

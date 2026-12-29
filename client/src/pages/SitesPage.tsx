@@ -34,6 +34,10 @@ function SitesBoard({ snap, username }: { snap: Snapshot; username: string }) {
     [bundle, snap],
   );
   const liveCount = rows.filter((r) => r.state === 'success').length;
+  const pagesBuildByRepo = useMemo(
+    () => new Map((bundle?.pagesBuilds ?? []).map((b) => [b.repo, b])),
+    [bundle],
+  );
 
   return (
     <>
@@ -106,7 +110,7 @@ function SitesBoard({ snap, username }: { snap: Snapshot; username: string }) {
             <table className="table table-sm min-w-[640px]">
               <thead>
                 <tr>
-                  <th>Repo</th><th>Environment</th><th>Status</th>
+                  <th>Repo</th><th>Environment</th><th>Status</th><th>Pages build</th>
                   <th>Last deploy</th><th>Push-to-live</th><th>Live site</th>
                 </tr>
               </thead>
@@ -120,6 +124,25 @@ function SitesBoard({ snap, username }: { snap: Snapshot; username: string }) {
                     </td>
                     <td><span className="badge badge-outline badge-sm">{row.environment}</span></td>
                     <td>{stateBadge(row.state)}</td>
+                    <td>
+                      {(() => {
+                        const build = pagesBuildByRepo.get(row.repo);
+                        if (!build) return <span className="text-base-content/50">—</span>;
+                        return (
+                          <span
+                            className={`badge badge-sm ${
+                              build.status === 'built' ? 'badge-success'
+                              : build.status === 'errored' ? 'badge-error'
+                              : 'badge-warning'
+                            }`}
+                            title={build.error ?? (build.durationSec !== null ? `built in ${fmtDuration(build.durationSec)}` : '')}
+                          >
+                            {build.status ?? 'unknown'}
+                            {build.durationSec !== null ? ` · ${fmtDuration(build.durationSec)}` : ''}
+                          </span>
+                        );
+                      })()}
+                    </td>
                     <td>
                       {row.lastDeployAt ? (
                         <span title={new Date(row.lastDeployAt).toLocaleString()}>{fmtAgo(row.lastDeployAt)}</span>
@@ -142,6 +165,7 @@ function SitesBoard({ snap, username }: { snap: Snapshot; username: string }) {
             {bundle?.statusesComplete
               ? 'Token mode: status and live URL were fetched for every deployment.'
               : 'Status and live URL come from each environment\'s latest deployment; save a token in Settings to load statuses for every deployment.'}
+            Pages build status is loaded in token mode (latest build per Pages repo).
             Push-to-live = head-commit time of the matching deploy run → deployment success
             time; shown only where a matching run was loaded. Repos with a Pages site but no
             deployment records are listed with unknown status.

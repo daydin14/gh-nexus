@@ -156,3 +156,37 @@ export function RunDurationChart({ runs }: { runs: WorkflowRun[] }) {
     </ChartScroll>
   );
 }
+
+import type { RepoTraffic } from '../lib/types';
+
+/** 14-day views vs clones per day for one repo (token mode). */
+export function TrafficChart({ traffic }: { traffic: RepoTraffic }) {
+  const byDate = new Map<string, { label: string; views: number; clones: number }>();
+  for (const d of traffic.views.days) {
+    byDate.set(d.date, { label: d.date.slice(5), views: d.count, clones: 0 });
+  }
+  for (const d of traffic.clones.days) {
+    const entry = byDate.get(d.date) ?? { label: d.date.slice(5), views: 0, clones: 0 };
+    entry.clones = d.count;
+    byDate.set(d.date, entry);
+  }
+  const data = [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, v]) => v);
+  if (data.length === 0) {
+    return <p className="py-8 text-center text-sm text-base-content/60">No traffic recorded in the last 14 days.</p>;
+  }
+  return (
+    <ChartScroll>
+      <ResponsiveContainer width="100%" height={220}>
+        <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
+          <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
+          <XAxis dataKey="label" tick={{ fontSize: 11 }} interval="preserveStartEnd" />
+          <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+          <Tooltip />
+          <Legend />
+          <Bar dataKey="views" name="Views" fill="#2f81f7" radius={[4, 4, 0, 0]} />
+          <Bar dataKey="clones" name="Clones" fill="#bc8cff" radius={[4, 4, 0, 0]} />
+        </BarChart>
+      </ResponsiveContainer>
+    </ChartScroll>
+  );
+}

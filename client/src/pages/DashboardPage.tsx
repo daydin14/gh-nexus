@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { DeployChart, Heatmap, LanguageDonut } from '../components/charts';
 import {
-  activityHeatmap, ciSuccessRate, deployFrequency, deploysInLastDays, healthScore,
-  languageBreakdown, latestRunByRepo, medianDurationSec, needsAttention,
-  shippingStreak, totalStars,
+  activityHeatmap, aggregateTraffic, ciSuccessRate, deployFrequency,
+  deploysInLastDays, healthScore, languageBreakdown, latestRunByRepo,
+  medianDurationSec, needsAttention, shippingStreak, tokenOwnerMatches,
+  totalStars,
 } from '../lib/metrics';
 import { UserTabs } from '../components/UserShell';
 import { BoardSkeleton, EmptyState } from '../components/placeholders';
@@ -82,7 +83,11 @@ export default function DashboardPage() {
   const params = useParams();
   const [search] = useSearchParams();
   const username = params.username ?? search.get('user') ?? '';
-  const { snapshot, loading, error, staleBanner, loadUser, deployments, prBundle } = useStore();
+  const {
+    snapshot, loading, error, staleBanner, loadUser, deployments, prBundle,
+    traffic, trafficLoading, trafficError, loadTrafficFor,
+    notifications, loadNotifications, billing,
+  } = useStore();
   const [sort, setSort] = useState<SortKey>('pushed');
   const [filter, setFilter] = useState('');
   const now = useMemo(() => new Date(), [snapshot?.fetchedAt]);
@@ -90,6 +95,16 @@ export default function DashboardPage() {
   useEffect(() => {
     if (username) void loadUser(username);
   }, [username, loadUser]);
+
+  const isTokenOwner = Boolean(
+    snapshot && tokenOwnerMatches(snapshot.tokenOwner, username),
+  );
+  useEffect(() => {
+    if (isTokenOwner) {
+      void loadTrafficFor(username);
+      void loadNotifications();
+    }
+  }, [isTokenOwner, username, loadTrafficFor, loadNotifications]);
 
   const snap = snapshot && snapshot.username.toLowerCase() === username.toLowerCase() ? snapshot : null;
 
@@ -171,14 +186,17 @@ export default function DashboardPage() {
           <button className="btn btn-sm btn-outline" onClick={() => void loadUser(username, true)} disabled={loading}>
             {loading ? <span className="loading loading-spinner loading-xs" /> : 'Refresh'}
           </button>
-          <button className="btn btn-sm btn-ghost" onClick={() => exportAllJson(snap, { deployments, prs: prBundle })}>Export JSON</button>
+          <button className="btn btn-sm btn-ghost" onClick={() => exportAllJson(snap, { deployments, prs: prBundle, traffic, notifications, billing })}>Export JSON</button>
           <button className="btn btn-sm btn-ghost" onClick={() => exportReposCsv(snap)}>Export CSV</button>
         </div>
       </header>
       <UserTabs username={profile.login} />
 
       <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Kpi label="Repositories" value={String(snap.repos.length)} sub={`${profile.publicRepos} public`} />
+        <Kpi label="Repositories" value={String(snap.repos.length)}
+             sub={snap.includesPrivate
+               ? `${profile.publicRepos} public · ${snap.repos.filter((r) => r.private).length} private (this browser only)`
+               : `${profile.publicRepos} public`} />
         <Kpi label="Total stars" value={String(totalStars(snap.repos))} />
         <Kpi label="Deploys / 30d" value={String(derived.deploys30)} sub="successful deploy runs" />
         <Kpi label="CI success" value={derived.ci === null ? '—' : `${derived.ci}%`}
@@ -186,6 +204,79 @@ export default function DashboardPage() {
         <Kpi label="Shipping streak" value={`${derived.streak}d`} sub="consecutive active days" />
         <Kpi label="Followers" value={String(profile.followers)} sub={`following ${profile.following}`} />
       </section>
+
+      {isTokenOwner && (
+        <section className="mt-6 grid gap-3 lg:grid-cols-2">
+          <div className="card bg-base-200 shadow-sm">
+            <div className="card-body p-4">
+              <h2 className="card-title text-base">Traffic — last 14 days</h2>
+              {trafficError && <p className="text-sm text-warning">{trafficError}</p>}
+              {!traffic ? (
+                <p className="py-6 text-center text-sm text-base-content/60">
+                  {trafficLoading ? 'Loading traffic from GitHub…' : 'Traffic loads with your token.'}
+                </p>
+              ) : (
+                <>
+                  <p className="text-sm">
+                    <strong>{aggregateTraffic(traffic.repos).totalViews}</strong> views
+                    ({aggregateTraffic(traffic.repos).totalViewUniques} unique) ·{' '}
+                    <strong>{aggregateTraffic(traffic.repos).totalClones}</strong> clones
+                    ({aggregateTraffic(traffic.repos).totalCloneUniques} unique)
+                    across {aggregateTraffic(traffic.repos).reposWithTraffic} repos
+                  </p>
+                  <ul className="mt-2 space-y-1 text-sm">
+                    {aggregateTraffic(traffic.repos).topByViews.map((t) => (
+                      <li key={t.repo} className="flex justify-between gap-2">
+                        <Link to={`/u/${profile.login}/r/${t.repo}`} className="link link-hover font-medium">{t.repo}</Link>
+                        <span className="text-base-content/60">{t.views} views · {t.uniques} unique</span>
+                      </li>
+                    ))}
+                  </ul>
+                  {traffic.warnings.map((w) => (
+                    <p key={w} className="mt-1 text-xs text-base-content/50">{w}</p>
+                  ))}
+                </>
+              )}
+              <p className="text-xs text-base-content/50">
+                GitHub only reports the last 14 days of traffic, and only to
+                accounts with push access. Open a repo for its daily chart,
+                referrers, and popular paths.
+              </p>
+            </div>
+          </div>
+          <div className="card bg-base-200 shadow-sm">
+            <div className="card-body p-4">
+              <h2 className="card-title text-base">
+                Notifications{' '}
+                {notifications && notifications.unread > 0 && (
+                  <span className="badge badge-primary badge-sm">{notifications.unread} unread</span>
+                )}
+              </h2>
+              {!notifications ? (
+                <p className="py-6 text-center text-sm text-base-content/60">Loading notifications…</p>
+              ) : notifications.items.length === 0 ? (
+                <p className="py-6 text-center text-sm text-base-content/60">No recent notifications. Inbox zero. 🎉</p>
+              ) : (
+                <ul className="space-y-1 text-sm">
+                  {notifications.items.slice(0, 5).map((n) => (
+                    <li key={n.id} className="flex items-baseline gap-2">
+                      {n.unread && <span className="badge badge-primary badge-xs shrink-0">new</span>}
+                      <span className="min-w-0 truncate">
+                        <span className="font-medium">{n.repoFullName}</span> — {n.title}
+                      </span>
+                      <span className="ml-auto shrink-0 text-xs text-base-content/50">{n.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="text-xs text-base-content/50">
+                Read-only summary for the token owner; gh-nexus never marks
+                notifications as read.
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
 
       {derived.attention.length > 0 && (
         <section className="card mt-6 bg-base-200 shadow-sm">
@@ -299,6 +390,8 @@ export default function DashboardPage() {
         <p className="mt-1">
           Data: GitHub REST API, cached in your browser. Share this dashboard:{' '}
           <code className="break-all">{`${window.location.origin}/gh-nexus/u/${profile.login}`}</code>
+          {snap.includesPrivate &&
+            ' Private repos shown here exist only in this browser — anyone opening the shared link sees public data only.'}
         </p>
       </footer>
     </main>

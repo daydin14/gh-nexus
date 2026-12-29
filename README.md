@@ -36,6 +36,16 @@ on the root URL).
   narrow screens
 - With a token saved, deployment status is fetched for every deployment in
   the timeline; without one, only the latest per environment (rate budget)
+- **Token power-ups** (when the saved token belongs to the user being
+  viewed): private repos merged in (marked private, visible only in that
+  browser), 14-day traffic per repo (views/clones chart, referrers, popular
+  paths) with an aggregate tile on the overview, latest GitHub Pages build
+  status on the sites board and repo pages, Actions billed minutes when
+  GitHub returns them (run-time totals from loaded runs otherwise), and a
+  read-only notifications summary. A token for a different user still
+  raises the rate limit but sees public data only, with a note saying so.
+- Settings shows token status (owner, scopes when GitHub exposes them,
+  remaining quota), token removal, and clear-all-local-data
 
 ## How the data works
 
@@ -50,7 +60,7 @@ the same way; partial data shows warnings instead of failing.
 
 Settings accepts a **read-only fine-grained personal access token**, stored
 only in your browser's localStorage and sent only to api.github.com. It raises
-the limit to 5,000/hour and unlocks private repos.
+the limit to 5,000/hour and unlocks the token power-ups below.
 
 Generate one at GitHub → Settings → Developer settings → Fine-grained
 personal access tokens, with read-only permissions:
@@ -84,7 +94,8 @@ npm run preview    # serve the production build
 
 ## Roadmap
 
-- Phase 3: traffic charts, Pages build status, Actions minutes,
-  notifications summary
+- Phase 3 (token power-ups) is in: private repos, traffic, Pages build
+  status, Actions minutes, notifications. Ideas beyond that: contribution
+  graph from the GraphQL API, multi-user comparison, scheduled snapshots.
 
 Spec: [SPEC.md](SPEC.md).

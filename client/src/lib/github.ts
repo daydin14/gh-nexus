@@ -1,6 +1,9 @@
+import { mergeRepos, parseBilling, tokenOwnerMatches, unreadCount } from './metrics';
 import type {
-  Contributor, Deployment, DeploymentsBundle, GhEvent, PrBundle, PrItem,
-  Profile, Quota, Repo, RepoDetail, Snapshot, WorkflowRun,
+  BillingBundle, Contributor, Deployment, DeploymentsBundle, GhEvent,
+  NotificationItem, NotificationsBundle, PagesBuild, PrBundle, PrItem,
+  Profile, Quota, Repo, RepoDetail, RepoTraffic, Snapshot, TokenStatus,
+  TrafficBundle, TrafficSeries, WorkflowRun,
 } from './types';
 
 const API = 'https://api.github.com';
@@ -30,6 +33,7 @@ function parseQuota(res: Response): Quota | null {
 interface ApiResult<T> {
   data: T;
   quota: Quota | null;
+  headers: Headers;
 }
 
 async function api<T>(path: string, token: string | null): Promise<ApiResult<T>> {
@@ -63,7 +67,7 @@ async function api<T>(path: string, token: string | null): Promise<ApiResult<T>>
   if (!res.ok) {
     throw new GitHubError('other', `GitHub API error ${res.status} on ${path}. Try again in a moment.`, quota);
   }
-  return { data: (await res.json()) as T, quota };
+  return { data: (await res.json()) as T, quota, headers: res.headers };
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -119,6 +123,28 @@ export async function fetchSnapshot(username: string, token: string | null): Pro
   quota = profileRes.quota;
   const profile = toProfile(profileRes.data);
 
+  // Phase 3: identify the token owner. Private repos are merged in only
+  // when the token belongs to the user being looked up; a token for someone
+  // else still raises the rate limit but sees public data only.
+  let tokenOwner: string | null = null;
+  let tokenMismatch = false;
+  if (token) {
+    try {
+      const me = await api<{ login: string }>('/user', token);
+      quota = me.quota ?? quota;
+      tokenOwner = me.data.login;
+      tokenMismatch = !tokenOwnerMatches(tokenOwner, profile.login);
+      if (tokenMismatch) {
+        warnings.push(
+          `The saved token belongs to @${tokenOwner}, not @${profile.login} — showing public data only (the token still raises the rate limit).`,
+        );
+      }
+    } catch (err) {
+      if (err instanceof GitHubError && (err.kind === 'rate-limit' || err.kind === 'bad-token')) throw err;
+      warnings.push('Could not verify the saved token owner — showing public data only.');
+    }
+  }
+
   // Repos: one page of 100 covers almost everyone; follow up to 3 pages.
   const repos: Repo[] = [];
   for (let page = 1; page <= 3; page++) {
@@ -130,6 +156,37 @@ export async function fetchSnapshot(username: string, token: string | null): Pro
     repos.push(...res.data.map(toRepo));
     if (res.data.length < 100) break;
     if (page === 3) warnings.push('Showing the 300 most recently pushed repos.');
+  }
+
+  // Private repos: owner listing includes them; merge + dedupe by id.
+  let includesPrivate = false;
+  if (token && tokenOwner && !tokenMismatch) {
+    try {
+      const owned: Repo[] = [];
+      for (let page = 1; page <= 3; page++) {
+        const res = await api<unknown[]>(
+          `/user/repos?affiliation=owner&per_page=100&page=${page}&sort=pushed`,
+          token,
+        );
+        quota = res.quota ?? quota;
+        owned.push(
+          ...res.data.map(toRepo).filter((r) => tokenOwnerMatches(r.fullName.split('/')[0], profile.login)),
+        );
+        if (res.data.length < 100) break;
+      }
+      const merged = mergeRepos(repos, owned);
+      includesPrivate = merged.some((r) => r.private);
+      repos.length = 0;
+      repos.push(...merged);
+      if (includesPrivate) {
+        warnings.push(
+          'Private repositories are included because the saved token owns this account. They are visible only in this browser — private data is never uploaded or shared by gh-nexus.',
+        );
+      }
+    } catch (err) {
+      if (err instanceof GitHubError && err.kind === 'rate-limit') throw err;
+      warnings.push('Could not load private repositories with the saved token — showing public repos only.');
+    }
   }
 
   // Public events (activity heatmap + streak). One page of 100.
@@ -200,6 +257,9 @@ export async function fetchSnapshot(username: string, token: string | null): Pro
     quota,
     runRepos,
     warnings,
+    includesPrivate,
+    tokenOwner,
+    tokenMismatch,
   };
 }
 
@@ -325,6 +385,19 @@ export async function fetchDeploymentsBundle(
   if (snap.repos.length > candidates.length) {
     warnings.push(`Deployments checked for ${candidates.length} of ${snap.repos.length} repos (Pages/active first) to respect rate limits.`);
   }
+  let pagesBuilds: PagesBuild[] = [];
+  if (token) {
+    try {
+      const pb = await fetchPagesBuilds(snap, token);
+      pagesBuilds = pb.builds;
+      quota = pb.quota ?? quota;
+      warnings.push(...pb.warnings);
+    } catch (err) {
+      if (err instanceof GitHubError && err.kind === 'rate-limit') {
+        warnings.push('Hit the GitHub rate limit while loading Pages build status.');
+      }
+    }
+  }
   return {
     username: snap.username,
     fetchedAt: new Date().toISOString(),
@@ -333,6 +406,7 @@ export async function fetchDeploymentsBundle(
     statusesComplete,
     quota,
     warnings,
+    pagesBuilds,
   };
 }
 
@@ -408,9 +482,11 @@ export async function fetchRepoDetail(
     api<unknown[]>(`${base}/contributors?per_page=12`, token),
     api<{ workflow_runs: unknown[] }>(`${base}/actions/runs?per_page=50`, token),
     fetchRepoDeployments(username, repoName, token, true),
+    token ? fetchRepoTraffic(username, repoName, token) : Promise.resolve(null),
+    token ? fetchPagesBuild(username, repoName, token) : Promise.resolve(null),
   ]);
 
-  const [langRes, contribRes, runsRes, depRes] = results;
+  const [langRes, contribRes, runsRes, depRes, trafficRes, pagesRes] = results;
   if (langRes.status === 'fulfilled') {
     languages = langRes.value.data;
     quota = langRes.value.quota ?? quota;
@@ -438,6 +514,19 @@ export async function fetchRepoDetail(
     quota = depRes.value.quota ?? quota;
   } else warnings.push('Could not load deployments for this repo.');
 
+  let traffic: RepoTraffic | null = null;
+  if (trafficRes.status === 'fulfilled' && trafficRes.value) {
+    traffic = trafficRes.value.traffic;
+    quota = trafficRes.value.quota ?? quota;
+  } else if (trafficRes.status === 'rejected') {
+    warnings.push('Could not load traffic for this repo.');
+  }
+  let pagesBuild: PagesBuild | null = null;
+  if (pagesRes.status === 'fulfilled' && pagesRes.value) {
+    pagesBuild = pagesRes.value.build;
+    quota = pagesRes.value.quota ?? quota;
+  }
+
   return {
     username,
     repo: repoName,
@@ -449,5 +538,225 @@ export async function fetchRepoDetail(
     runs,
     quota,
     warnings,
+    traffic,
+    pagesBuild,
   };
 }
+
+/* ---------------- Phase 3: token power-ups ---------------- */
+
+/** Who the saved token belongs to + remaining quota. /rate_limit is free. */
+export async function fetchTokenStatus(token: string): Promise<TokenStatus> {
+  const me = await api<{ login: string; avatar_url: string; html_url: string }>('/user', token);
+  const scopesHeader = me.headers.get('x-oauth-scopes');
+  const scopes = scopesHeader
+    ? scopesHeader.split(',').map((s) => s.trim()).filter(Boolean)
+    : null;
+  let quota = me.quota;
+  try {
+    const rl = await api<{ rate: { limit: number; remaining: number; reset: number } }>('/rate_limit', token);
+    quota = {
+      limit: rl.data.rate.limit,
+      remaining: rl.data.rate.remaining,
+      resetAt: new Date(rl.data.rate.reset * 1000).toISOString(),
+    };
+  } catch { /* quota from /user headers is enough */ }
+  return {
+    owner: me.data.login,
+    avatarUrl: me.data.avatar_url,
+    htmlUrl: me.data.html_url,
+    scopes: scopes && scopes.length ? scopes : null,
+    quota,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+const emptySeries = (): TrafficSeries => ({ count: 0, uniques: 0, days: [] });
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+function toSeries(d: any, key: 'views' | 'clones'): TrafficSeries {
+  return {
+    count: d?.count ?? 0,
+    uniques: d?.uniques ?? 0,
+    days: ((d?.[key] ?? []) as any[]).map((day) => ({
+      date: String(day.timestamp).slice(0, 10),
+      count: day.count ?? 0,
+      uniques: day.uniques ?? 0,
+    })),
+  };
+}
+
+/**
+ * 14-day traffic for one repo (4 calls). Needs push access — permission
+ * failures come back as RepoTraffic.error, never a throw (except rate limit).
+ */
+export async function fetchRepoTraffic(
+  username: string,
+  repoName: string,
+  token: string,
+): Promise<{ traffic: RepoTraffic; quota: Quota | null }> {
+  const base = `/repos/${encodeURIComponent(username)}/${encodeURIComponent(repoName)}/traffic`;
+  let quota: Quota | null = null;
+  try {
+    const [views, clones, referrers, paths] = await Promise.all([
+      api<any>(`${base}/views`, token),
+      api<any>(`${base}/clones`, token),
+      api<any[]>(`${base}/popular/referrers`, token),
+      api<any[]>(`${base}/popular/paths`, token),
+    ]);
+    quota = paths.quota ?? referrers.quota ?? clones.quota ?? views.quota;
+    return {
+      quota,
+      traffic: {
+        repo: repoName,
+        views: toSeries(views.data, 'views'),
+        clones: toSeries(clones.data, 'clones'),
+        referrers: referrers.data.map((r) => ({
+          referrer: r.referrer, count: r.count ?? 0, uniques: r.uniques ?? 0,
+        })),
+        paths: paths.data.map((r) => ({
+          path: r.path, title: r.title ?? r.path, count: r.count ?? 0, uniques: r.uniques ?? 0,
+        })),
+      },
+    };
+  } catch (err) {
+    if (err instanceof GitHubError && err.kind === 'rate-limit') throw err;
+    return {
+      quota: err instanceof GitHubError ? err.quota : null,
+      traffic: {
+        repo: repoName,
+        views: emptySeries(), clones: emptySeries(), referrers: [], paths: [],
+        error: 'Traffic unavailable — GitHub only shares it with accounts that have push access to this repo.',
+      },
+    };
+  }
+}
+
+/**
+ * Traffic for the most recently pushed repos (token owner only — callers
+ * check tokenOwnerMatches first). 4 calls/repo, capped at 15 repos.
+ */
+export async function fetchTrafficBundle(snap: Snapshot, token: string): Promise<TrafficBundle> {
+  const warnings: string[] = [];
+  let quota: Quota | null = snap.quota;
+  const candidates = snap.repos.filter((r) => !r.archived).slice(0, 15);
+  if (snap.repos.length > candidates.length) {
+    warnings.push(`Traffic loaded for the ${candidates.length} most recently pushed repos.`);
+  }
+  const repos: RepoTraffic[] = [];
+  const rateLimited = await batched(candidates, 3, async (repo) => {
+    const result = await fetchRepoTraffic(snap.username, repo.name, token);
+    quota = result.quota ?? quota;
+    repos.push(result.traffic);
+  });
+  if (rateLimited) warnings.push('Hit the GitHub rate limit while loading traffic — showing partial data.');
+  return { username: snap.username, fetchedAt: new Date().toISOString(), repos, quota, warnings };
+}
+
+/** Latest GitHub Pages build for one repo; null when no Pages/no permission. */
+export async function fetchPagesBuild(
+  username: string,
+  repoName: string,
+  token: string,
+): Promise<{ build: PagesBuild | null; quota: Quota | null }> {
+  try {
+    const res = await api<any>(
+      `/repos/${encodeURIComponent(username)}/${encodeURIComponent(repoName)}/pages/builds/latest`,
+      token,
+    );
+    const d = res.data;
+    return {
+      quota: res.quota,
+      build: {
+        repo: repoName,
+        status: d.status ?? null,
+        durationSec: typeof d.duration === 'number' ? Math.round(d.duration / 1000) : null,
+        error: d.error?.message ?? null,
+        createdAt: d.created_at ?? null,
+        updatedAt: d.updated_at ?? null,
+        url: d.url ?? null,
+      },
+    };
+  } catch (err) {
+    if (err instanceof GitHubError && err.kind === 'rate-limit') throw err;
+    return { build: null, quota: err instanceof GitHubError ? err.quota : null };
+  }
+}
+
+/** Pages builds for every Pages repo in the snapshot (token mode). */
+export async function fetchPagesBuilds(
+  snap: Snapshot,
+  token: string,
+): Promise<{ builds: PagesBuild[]; quota: Quota | null; warnings: string[] }> {
+  const warnings: string[] = [];
+  let quota: Quota | null = snap.quota;
+  const candidates = snap.repos.filter((r) => r.hasPages && !r.archived).slice(0, 30);
+  const builds: PagesBuild[] = [];
+  const rateLimited = await batched(candidates, 4, async (repo) => {
+    const result = await fetchPagesBuild(snap.username, repo.name, token);
+    quota = result.quota ?? quota;
+    if (result.build) builds.push(result.build);
+  });
+  if (rateLimited) warnings.push('Hit the GitHub rate limit while loading Pages build status.');
+  return { builds, quota, warnings };
+}
+
+/**
+ * Actions billing minutes for the token owner. The endpoint 403/404s on
+ * many plans/token types — that degrades to an unavailable summary with a
+ * labeled note, never a hard failure.
+ */
+export async function fetchBilling(username: string, token: string): Promise<BillingBundle> {
+  try {
+    const res = await api<unknown>(
+      `/users/${encodeURIComponent(username)}/settings/billing/actions`,
+      token,
+    );
+    return {
+      username, fetchedAt: new Date().toISOString(),
+      summary: parseBilling(res.data), quota: res.quota,
+    };
+  } catch (err) {
+    if (err instanceof GitHubError && err.kind === 'rate-limit') throw err;
+    return {
+      username,
+      fetchedAt: new Date().toISOString(),
+      summary: {
+        available: false, totalMinutesUsed: null, includedMinutes: null,
+        totalPaidMinutesUsed: null, breakdown: [],
+        note: 'GitHub did not return Actions billing for this account/token (common on free plans and fine-grained tokens). Showing run-time totals from loaded runs instead.',
+      },
+      quota: err instanceof GitHubError ? err.quota : null,
+    };
+  }
+}
+
+/** Recent notifications for the token owner. Read-only — no mark-read writes. */
+export async function fetchNotifications(token: string): Promise<NotificationsBundle> {
+  const res = await api<any[]>('/notifications?per_page=50', token);
+  const items: NotificationItem[] = res.data.map((d) => ({
+    id: String(d.id),
+    reason: d.reason ?? '',
+    unread: Boolean(d.unread),
+    updatedAt: d.updated_at,
+    title: d.subject?.title ?? '(no title)',
+    type: d.subject?.type ?? '',
+    repoFullName: d.repository?.full_name ?? '',
+    url: d.repository?.html_url ?? null,
+  }));
+  // Owner login for labeling; notifications are always the token owner's.
+  let owner = '';
+  try {
+    const me = await api<{ login: string }>('/user', token);
+    owner = me.data.login;
+  } catch { /* label stays blank */ }
+  return {
+    owner,
+    fetchedAt: new Date().toISOString(),
+    unread: unreadCount(items),
+    items,
+    quota: res.quota,
+    warnings: items.length >= 50 ? ['Showing the 50 most recent notifications.'] : [],
+  };
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */

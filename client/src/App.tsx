@@ -64,7 +64,7 @@ export default function App() {
       </div>
 
       <footer className="border-t border-base-300 py-4 text-center text-xs text-base-content/50">
-        gh-nexus v0.2.1 · public GitHub data, cached in your browser · no backend, no tracking
+        gh-nexus v0.3.0 · public GitHub data, cached in your browser · no backend, no tracking
       </footer>
     </div>
   );
