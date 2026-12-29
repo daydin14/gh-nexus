@@ -1,13 +1,20 @@
 import { create } from 'zustand';
 import {
-  fetchDeploymentsBundle, fetchPrBundle, fetchRepoDetail, fetchSnapshot, GitHubError,
+  fetchBilling, fetchDeploymentsBundle, fetchNotifications, fetchPrBundle,
+  fetchRepoDetail, fetchSnapshot, fetchTokenStatus, fetchTrafficBundle, GitHubError,
 } from '../lib/github';
+import { tokenOwnerMatches } from '../lib/metrics';
 import {
-  loadDeployments, loadPrBundle, loadRecents, loadRepoDetail, loadSettings,
-  loadSnapshot, pushRecent, saveDeployments, savePrBundle, saveRepoDetail,
-  saveSettings, saveSnapshot, type Settings,
+  clearAllLocalData, loadBilling, loadDeployments, loadNotifications,
+  loadPrBundle, loadRecents, loadRepoDetail, loadSettings, loadSnapshot,
+  loadTraffic, pushRecent, saveBilling, saveDeployments, saveNotifications,
+  savePrBundle, saveRepoDetail, saveSettings, saveSnapshot, saveTraffic,
+  type Settings,
 } from '../lib/storage';
-import type { DeploymentsBundle, PrBundle, RepoDetail, Snapshot } from '../lib/types';
+import type {
+  BillingBundle, DeploymentsBundle, NotificationsBundle, PrBundle,
+  RepoDetail, Snapshot, TokenStatus, TrafficBundle,
+} from '../lib/types';
 
 const FRESH_MS = 15 * 60 * 1000;
 
@@ -35,6 +42,23 @@ interface State {
   repoDetailLoading: boolean;
   repoDetailError: string | null;
   loadRepoDetailFor: (username: string, repo: string, force?: boolean) => Promise<void>;
+  /* Phase 3 token power-ups */
+  tokenStatus: TokenStatus | null;
+  tokenStatusLoading: boolean;
+  tokenStatusError: string | null;
+  checkToken: () => Promise<void>;
+  traffic: TrafficBundle | null;
+  trafficLoading: boolean;
+  trafficError: string | null;
+  loadTrafficFor: (username: string, force?: boolean) => Promise<void>;
+  notifications: NotificationsBundle | null;
+  notificationsLoading: boolean;
+  notificationsError: string | null;
+  loadNotifications: (force?: boolean) => Promise<void>;
+  billing: BillingBundle | null;
+  billingLoading: boolean;
+  loadBillingFor: (username: string, force?: boolean) => Promise<void>;
+  clearAllData: () => void;
 }
 
 export const useStore = create<State>((set, get) => ({
@@ -53,6 +77,17 @@ export const useStore = create<State>((set, get) => ({
   repoDetail: null,
   repoDetailLoading: false,
   repoDetailError: null,
+  tokenStatus: null,
+  tokenStatusLoading: false,
+  tokenStatusError: null,
+  traffic: null,
+  trafficLoading: false,
+  trafficError: null,
+  notifications: null,
+  notificationsLoading: false,
+  notificationsError: null,
+  billing: null,
+  billingLoading: false,
 
   setTheme(theme) {
     const settings = { ...get().settings, theme };
@@ -64,12 +99,33 @@ export const useStore = create<State>((set, get) => ({
   setToken(token) {
     const settings = { ...get().settings, token: token.trim() };
     saveSettings(settings);
-    set({ settings });
+    // Token-bound state must not survive a token change/removal.
+    set({
+      settings, tokenStatus: null, tokenStatusError: null,
+      notifications: null, notificationsError: null, traffic: null, billing: null,
+    });
+  },
+
+  clearAllData() {
+    clearAllLocalData();
+    const settings = { token: '', theme: get().settings.theme };
+    saveSettings(settings);
+    set({
+      settings, recents: [], snapshot: null, error: null, staleBanner: null,
+      deployments: null, prBundle: null, repoDetail: null,
+      tokenStatus: null, tokenStatusError: null, traffic: null, trafficError: null,
+      notifications: null, notificationsError: null, billing: null,
+    });
   },
 
   async loadUser(username, force = false) {
-    const cached = loadSnapshot(username);
-    const isFresh = cached && Date.now() - Date.parse(cached.fetchedAt) < FRESH_MS;
+    let cached = loadSnapshot(username);
+    // A snapshot containing private repos must never be shown without the
+    // token that unlocked it; a public snapshot should refresh once a
+    // token is saved so private repos can merge in.
+    if (cached?.includesPrivate && !get().settings.token) cached = null;
+    const authStale = cached && Boolean(get().settings.token) !== cached.authenticated;
+    const isFresh = cached && !authStale && Date.now() - Date.parse(cached.fetchedAt) < FRESH_MS;
     if (cached && isFresh && !force) {
       set({ snapshot: cached, error: null, staleBanner: null, loading: false });
       return;
@@ -180,6 +236,87 @@ export const useStore = create<State>((set, get) => ({
           ? `Refresh failed — showing cached detail from ${new Date(cached.fetchedAt).toLocaleString()}. ${message}`
           : message,
       });
+    }
+  },
+
+  async checkToken() {
+    const token = get().settings.token;
+    if (!token) { set({ tokenStatus: null, tokenStatusError: null }); return; }
+    set({ tokenStatusLoading: true, tokenStatusError: null });
+    try {
+      const status = await fetchTokenStatus(token);
+      set({ tokenStatus: status, tokenStatusLoading: false });
+    } catch (err) {
+      set({
+        tokenStatus: null, tokenStatusLoading: false,
+        tokenStatusError: err instanceof GitHubError ? err.message : 'Could not verify the token.',
+      });
+    }
+  },
+
+  async loadTrafficFor(username, force = false) {
+    const snap = get().snapshot;
+    const token = get().settings.token;
+    if (!snap || !token || snap.username.toLowerCase() !== username.toLowerCase()) return;
+    if (!tokenOwnerMatches(snap.tokenOwner, username)) return;
+    const cached = loadTraffic(username);
+    const fresh = cached && Date.now() - Date.parse(cached.fetchedAt) < FRESH_MS;
+    if (cached && fresh && !force) { set({ traffic: cached, trafficError: null }); return; }
+    if (cached) set({ traffic: cached });
+    set({ trafficLoading: true, trafficError: null });
+    try {
+      const bundle = await fetchTrafficBundle(snap, token);
+      saveTraffic(bundle);
+      set({ traffic: bundle, trafficLoading: false });
+    } catch (err) {
+      const message = err instanceof GitHubError ? err.message : 'Could not load traffic.';
+      set({
+        trafficLoading: false,
+        trafficError: cached
+          ? `Refresh failed — showing cached traffic from ${new Date(cached.fetchedAt).toLocaleString()}. ${message}`
+          : message,
+      });
+    }
+  },
+
+  async loadNotifications(force = false) {
+    const token = get().settings.token;
+    if (!token) return;
+    const cached = loadNotifications();
+    const fresh = cached && Date.now() - Date.parse(cached.fetchedAt) < FRESH_MS;
+    if (cached && fresh && !force) { set({ notifications: cached, notificationsError: null }); return; }
+    if (cached) set({ notifications: cached });
+    set({ notificationsLoading: true, notificationsError: null });
+    try {
+      const bundle = await fetchNotifications(token);
+      saveNotifications(bundle);
+      set({ notifications: bundle, notificationsLoading: false });
+    } catch (err) {
+      const message = err instanceof GitHubError ? err.message : 'Could not load notifications.';
+      set({
+        notificationsLoading: false,
+        notificationsError: cached
+          ? `Refresh failed — showing cached notifications. ${message}`
+          : message,
+      });
+    }
+  },
+
+  async loadBillingFor(username, force = false) {
+    const token = get().settings.token;
+    if (!token) return;
+    const cached = loadBilling(username);
+    const fresh = cached && Date.now() - Date.parse(cached.fetchedAt) < 60 * 60 * 1000;
+    if (cached && fresh && !force) { set({ billing: cached }); return; }
+    if (cached) set({ billing: cached });
+    set({ billingLoading: true });
+    try {
+      const bundle = await fetchBilling(username, token);
+      saveBilling(bundle);
+      set({ billing: bundle, billingLoading: false });
+    } catch {
+      // Billing is best-effort; the Actions page shows run-time totals.
+      set({ billingLoading: false });
     }
   },
 }));
