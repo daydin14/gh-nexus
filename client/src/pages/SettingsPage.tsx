@@ -9,7 +9,7 @@ const READ_ONLY_SCOPES = [
 
 export default function SettingsPage() {
   const {
-    settings, setTheme, setToken, tokenStatus, tokenStatusLoading,
+    settings, setTheme, setToken, setShowPrivate, tokenStatus, tokenStatusLoading,
     tokenStatusError, checkToken, notifications, notificationsLoading,
     notificationsError, loadNotifications, clearAllData,
   } = useStore();
@@ -170,6 +170,33 @@ export default function SettingsPage() {
           </div>
         </section>
       )}
+
+      <section className="card mt-4 bg-base-200 shadow-sm">
+        <div className="card-body gap-3 p-5">
+          <h2 className="card-title text-lg">Private repositories</h2>
+          <label className="flex cursor-pointer items-center justify-between gap-4">
+            <span className="text-sm text-base-content/70">
+              Show private repositories when the saved token owns the account
+              being viewed. Turn this off for a <strong>public view</strong>:
+              private repos are excluded from every chart, KPI, board, and
+              export — handy for screensharing or demos. The same toggle
+              (eye button) sits on the dashboard header.
+            </span>
+            <input
+              type="checkbox"
+              className="toggle toggle-primary shrink-0"
+              checked={settings.showPrivate}
+              onChange={(e) => setShowPrivate(e.target.checked)}
+              aria-label="Show private repositories"
+            />
+          </label>
+          <p className="text-xs text-base-content/50">
+            Currently: {settings.showPrivate
+              ? 'private repos shown (token-owner view only, this browser only).'
+              : 'public view — private repos hidden everywhere.'}
+          </p>
+        </div>
+      </section>
 
       <section className="card mt-4 bg-base-200 shadow-sm">
         <div className="card-body gap-3 p-5">
