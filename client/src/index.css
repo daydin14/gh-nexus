@@ -1,0 +1,77 @@
+@import "tailwindcss";
+
+@plugin "daisyui" {
+  themes:
+    nexus-dark --default,
+    nexus-light,
+    dracula,
+    synthwave,
+    forest,
+    retro,
+    business,
+    cupcake;
+}
+
+/* Default: GitHub-dark inspired — near-black blue, link blue, green success. */
+@plugin "daisyui/theme" {
+  name: "nexus-dark";
+  default: true;
+  prefersdark: true;
+  color-scheme: dark;
+  --color-base-100: oklch(17% 0.015 260);
+  --color-base-200: oklch(14% 0.015 260);
+  --color-base-300: oklch(24% 0.02 260);
+  --color-base-content: oklch(92% 0.01 250);
+  --color-primary: oklch(65% 0.17 255);
+  --color-primary-content: oklch(98% 0.01 250);
+  --color-secondary: oklch(72% 0.15 300);
+  --color-secondary-content: oklch(18% 0.03 300);
+  --color-accent: oklch(72% 0.17 150);
+  --color-accent-content: oklch(18% 0.03 150);
+  --color-neutral: oklch(27% 0.02 260);
+  --color-neutral-content: oklch(92% 0.01 250);
+  --color-info: oklch(70% 0.14 230);
+  --color-info-content: oklch(18% 0.03 230);
+  --color-success: oklch(72% 0.17 150);
+  --color-success-content: oklch(18% 0.03 150);
+  --color-warning: oklch(80% 0.15 85);
+  --color-warning-content: oklch(22% 0.04 85);
+  --color-error: oklch(65% 0.2 25);
+  --color-error-content: oklch(98% 0.01 25);
+  --radius-selector: 0.75rem;
+  --radius-field: 0.75rem;
+  --radius-box: 1rem;
+}
+
+/* Light companion. */
+@plugin "daisyui/theme" {
+  name: "nexus-light";
+  color-scheme: light;
+  --color-base-100: oklch(99% 0.004 250);
+  --color-base-200: oklch(96% 0.006 250);
+  --color-base-300: oklch(91% 0.01 250);
+  --color-base-content: oklch(24% 0.02 260);
+  --color-primary: oklch(55% 0.18 255);
+  --color-primary-content: oklch(98% 0.01 250);
+  --color-secondary: oklch(55% 0.16 300);
+  --color-secondary-content: oklch(98% 0.01 250);
+  --color-accent: oklch(55% 0.15 150);
+  --color-accent-content: oklch(98% 0.01 250);
+  --color-neutral: oklch(32% 0.02 260);
+  --color-neutral-content: oklch(96% 0.01 250);
+  --color-info: oklch(58% 0.15 230);
+  --color-info-content: oklch(98% 0.01 250);
+  --color-success: oklch(56% 0.15 150);
+  --color-success-content: oklch(98% 0.01 250);
+  --color-warning: oklch(72% 0.15 80);
+  --color-warning-content: oklch(24% 0.04 80);
+  --color-error: oklch(56% 0.21 25);
+  --color-error-content: oklch(98% 0.01 25);
+  --radius-selector: 0.75rem;
+  --radius-field: 0.75rem;
+  --radius-box: 1rem;
+}
+
+body {
+  min-height: 100dvh;
+}
