@@ -93,6 +93,13 @@ on the root URL).
   notifications are blocked. Deduplicated by run id, capped per poll, and
   honest about its limit: no backend means alerts only fire while the app
   is open
+- **Appearance settings**: density (comfortable/compact), card style
+  (flat/elevated/glass), and accent color, applied instantly and remembered
+  per browser alongside the theme. KPI tiles carry sparklines and
+  vs-previous-period deltas where the data supports them, CI/deploy states
+  use one consistent status chip (pulsing dot while in progress), repo
+  health is a radial ring, and board tabs + the private toggle stay pinned
+  while scrolling
 
 ## How the data works
 
@@ -151,5 +158,8 @@ npm run preview    # serve the production build
   planned feature list — an embeddable README badge was considered and
   intentionally skipped, since it would need a server and the app is
   deliberately backend-free.
+- Polish round 2 (v0.6.1): appearance settings (density, card style,
+  accent), KPI sparklines/deltas, unified status chips, health rings,
+  sticky board header, skeleton shimmer, themed heatmap tooltips.
 
 Spec: [SPEC.md](SPEC.md).
