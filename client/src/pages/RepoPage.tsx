@@ -3,7 +3,11 @@ import { Link, useParams } from 'react-router-dom';
 import { RunDurationChart, TrafficChart } from '../components/charts';
 import UserShell, { fmtAgo, fmtDuration } from '../components/UserShell';
 import { EmptyState, TableSkeleton } from '../components/placeholders';
-import { ciSuccessRate, cycleTimeSec, healthScore, medianDurationSec } from '../lib/metrics';
+import {
+  ciRateDelta, ciRateSparkline, ciSuccessRate, cycleTimeSec, healthScore,
+  medianDurationSec,
+} from '../lib/metrics';
+import { CiChip, HealthRing, KpiTile, StateChip, StatusChip } from '../components/ui';
 import type { Snapshot } from '../lib/types';
 import { useStore } from '../stores/store';
 
@@ -72,9 +76,8 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
       <section className="mt-6">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="break-all text-2xl font-bold">{repo.name}</h2>
-          <span className="badge badge-outline" title="Health score — formula on the overview page">
-            health {healthScore(repo, latest, now)}
-          </span>
+          <HealthRing score={healthScore(repo, latest, now)} size={44} />
+          <CiChip run={latest} />
           {repo.private && <span className="badge badge-neutral">private</span>}
           {repo.archived && <span className="badge badge-ghost">archived</span>}
           {repo.fork && <span className="badge badge-ghost">fork</span>}
@@ -114,27 +117,24 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
       </section>
 
       <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <div className="stat rounded-box bg-base-200 shadow-sm">
-          <div className="stat-title">CI success</div>
-          <div className="stat-value text-2xl sm:text-3xl">
-            {ciSuccessRate(runs) === null ? '—' : `${ciSuccessRate(runs)}%`}
-          </div>
-          <div className="stat-desc">{runs.length} runs loaded</div>
-        </div>
-        <div className="stat rounded-box bg-base-200 shadow-sm">
-          <div className="stat-title">Median run</div>
-          <div className="stat-value text-2xl sm:text-3xl">{fmtDuration(medianDurationSec(runs))}</div>
-        </div>
-        <div className="stat rounded-box bg-base-200 shadow-sm">
-          <div className="stat-title">Deployments</div>
-          <div className="stat-value text-2xl sm:text-3xl">{detail?.deployments.length ?? '…'}</div>
-          <div className="stat-desc">loaded records</div>
-        </div>
-        <div className="stat rounded-box bg-base-200 shadow-sm">
-          <div className="stat-title">Contributors</div>
-          <div className="stat-value text-2xl sm:text-3xl">{detail?.contributors.length ?? '…'}</div>
-          <div className="stat-desc">top contributors shown</div>
-        </div>
+        <KpiTile icon="✅" label="CI success"
+                 value={ciSuccessRate(runs) === null ? '—' : `${ciSuccessRate(runs)}%`}
+                 sub={`${runs.length} runs loaded`}
+                 spark={ciRateSparkline(runs, 12, now)}
+                 sparkLabel="CI success % per week, last 12 weeks"
+                 delta={(() => {
+                   const d = ciRateDelta(runs, 30, now);
+                   return d ? {
+                     text: `${d.deltaPp >= 0 ? '+' : ''}${d.deltaPp}pp`,
+                     direction: d.deltaPp > 0 ? 'up' as const : d.deltaPp < 0 ? 'down' as const : 'flat' as const,
+                     title: `vs previous 30 days (${d.previous}% success)`,
+                   } : undefined;
+                 })()} />
+        <KpiTile icon="⏱️" label="Median run" value={fmtDuration(medianDurationSec(runs))} />
+        <KpiTile icon="🚀" label="Deployments" value={String(detail?.deployments.length ?? '…')}
+                 sub="loaded records" />
+        <KpiTile icon="👥" label="Contributors" value={String(detail?.contributors.length ?? '…')}
+                 sub="top contributors shown" />
       </section>
 
       <section className="card mt-6 bg-base-200 shadow-sm">
@@ -224,12 +224,8 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
             <h2 className="card-title text-base">GitHub Pages build</h2>
             <p className="text-sm">
               Latest build:{' '}
-              <span className={`badge badge-sm ${
-                detail.pagesBuild.status === 'built' ? 'badge-success'
-                : detail.pagesBuild.status === 'errored' ? 'badge-error'
-                : 'badge-warning'
-              }`}>{detail.pagesBuild.status ?? 'unknown'}</span>
-              {detail.pagesBuild.durationSec !== null && ` · took ${fmtDuration(detail.pagesBuild.durationSec)}`}
+              <StateChip state={detail.pagesBuild.status}
+                         durationSec={detail.pagesBuild.durationSec} />
               {detail.pagesBuild.updatedAt && ` · ${fmtAgo(detail.pagesBuild.updatedAt)}`}
             </p>
             {detail.pagesBuild.error && (
@@ -311,12 +307,10 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
             <h2 className="card-title text-base">
               🛡 Security alerts (Dependabot)
               {detail.alerts.state === 'ok' && detail.alerts.total > 0 && (
-                <span className="badge badge-error badge-sm">
-                  {detail.alerts.total}{detail.alerts.truncated ? '+' : ''} open
-                </span>
+                <StatusChip tone="error" label={`${detail.alerts.total}${detail.alerts.truncated ? '+' : ''} open`} />
               )}
               {detail.alerts.state === 'ok' && detail.alerts.total === 0 && (
-                <span className="badge badge-success badge-sm">none open</span>
+                <StatusChip tone="success" label="none open" />
               )}
             </h2>
             {detail.alerts.state !== 'ok' ? (
@@ -334,10 +328,11 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
                 <ul className="mt-2 space-y-1.5 text-sm">
                   {detail.alerts.topAlerts.map((a, i) => (
                     <li key={`${a.packageName}-${i}`} className="flex flex-wrap items-baseline gap-2">
-                      <span className={`badge badge-sm ${
-                        a.severity === 'critical' || a.severity === 'high' ? 'badge-error'
-                        : a.severity === 'medium' ? 'badge-warning' : 'badge-ghost'
-                      }`}>{a.severity}</span>
+                      <StatusChip
+                        tone={a.severity === 'critical' || a.severity === 'high' ? 'error'
+                          : a.severity === 'medium' ? 'warning' : 'neutral'}
+                        label={a.severity}
+                      />
                       <span className="font-medium">{a.packageName}</span>
                       <span className="min-w-0 flex-1 truncate text-base-content/60">{a.summary}</span>
                       {a.htmlUrl && (
@@ -390,7 +385,7 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
                       {r.name || r.tag}
                     </a>
                     <span className="badge badge-outline badge-sm">{r.tag}</span>
-                    {r.prerelease && <span className="badge badge-warning badge-sm">pre-release</span>}
+                    {r.prerelease && <StatusChip tone="warning" label="pre-release" />}
                     {r.draft && <span className="badge badge-neutral badge-sm">draft</span>}
                     <span className="text-xs text-base-content/50">
                       {r.publishedAt ? fmtAgo(r.publishedAt) : ''}
@@ -446,13 +441,7 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
                     <tr key={d.id}>
                       <td><span className="badge badge-outline badge-sm">{d.environment}</span></td>
                       <td>
-                        {d.state ? (
-                          <span className={`badge badge-sm ${
-                            d.state === 'success' ? 'badge-success'
-                            : d.state === 'failure' || d.state === 'error' ? 'badge-error'
-                            : 'badge-warning'
-                          }`}>{d.state}</span>
-                        ) : <span className="badge badge-ghost badge-sm">unknown</span>}
+                        <StateChip state={d.state} />
                       </td>
                       <td className="whitespace-nowrap">{d.ref}</td>
                       <td className="whitespace-nowrap" title={new Date(d.stateAt ?? d.createdAt).toLocaleString()}>
