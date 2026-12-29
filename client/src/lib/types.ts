@@ -7,6 +7,8 @@ export interface Profile {
   followers: number;
   following: number;
   publicRepos: number;
+  /** Phase 5: public gist count from the profile payload. */
+  publicGists?: number;
   createdAt: string;
   company: string | null;
   location: string | null;
@@ -130,6 +132,10 @@ export interface RepoDetail {
   /** Phase 3, token mode only; null when unavailable/no permission. */
   traffic?: RepoTraffic | null;
   pagesBuild?: PagesBuild | null;
+  /** Phase 5: releases with asset download counts (null = not loaded). */
+  releases?: RepoRelease[] | null;
+  /** Phase 5: Dependabot alerts summary (token owner only; null = not loaded). */
+  alerts?: RepoAlerts | null;
 }
 
 export interface GhEvent {
@@ -266,4 +272,144 @@ export interface BillingBundle {
   fetchedAt: string;
   summary: BillingSummary;
   quota: Quota | null;
+}
+
+/* ---------------- Phase 5: gists, starred, people, calendar, alerts, releases ---------------- */
+
+export interface GistFile {
+  filename: string;
+  language: string | null;
+}
+
+export interface GistItem {
+  id: string;
+  description: string | null;
+  htmlUrl: string;
+  createdAt: string;
+  updatedAt: string;
+  comments: number;
+  files: GistFile[];
+  /** False for secret gists (only visible to the token owner). */
+  public: boolean;
+}
+
+export interface GistsBundle {
+  username: string;
+  fetchedAt: string;
+  gists: GistItem[];
+  /** True when secret gists were included (token owner + private toggle on). */
+  includesSecret?: boolean;
+  quota: Quota | null;
+  warnings: string[];
+}
+
+export interface StarredItem {
+  repo: Repo;
+  /** When the user starred it (star+json media type); null if unavailable. */
+  starredAt: string | null;
+}
+
+export interface StarredBundle {
+  username: string;
+  fetchedAt: string;
+  items: StarredItem[];
+  /** True when more starred repos exist beyond the loaded cap. */
+  hasMore: boolean;
+  quota: Quota | null;
+  warnings: string[];
+}
+
+export interface Person {
+  login: string;
+  avatarUrl: string;
+  htmlUrl: string;
+  type: string;
+}
+
+export interface PeopleBundle {
+  username: string;
+  fetchedAt: string;
+  followers: Person[];
+  following: Person[];
+  quota: Quota | null;
+  warnings: string[];
+}
+
+export interface ContributionDay {
+  date: string; // ISO date
+  count: number;
+}
+
+export interface ContributionCalendar {
+  username: string;
+  year: number;
+  fetchedAt: string;
+  totalContributions: number;
+  /** Private contributions GitHub counts but does not detail. */
+  restrictedContributions: number;
+  days: ContributionDay[];
+  quota: Quota | null;
+  warnings: string[];
+}
+
+export type AlertSeverity = 'critical' | 'high' | 'medium' | 'low' | 'unknown';
+
+export interface AlertItem {
+  packageName: string;
+  severity: AlertSeverity;
+  summary: string;
+  htmlUrl: string | null;
+}
+
+export interface RepoAlerts {
+  repo: string;
+  /** ok = alerts loaded; unavailable = disabled or token lacks permission. */
+  state: 'ok' | 'unavailable' | 'error';
+  /** Open alert count (capped at the page size when truncated). */
+  total: number;
+  truncated: boolean;
+  bySeverity: Record<AlertSeverity, number>;
+  topAlerts: AlertItem[];
+  note: string | null;
+}
+
+export interface AlertsBundle {
+  username: string;
+  fetchedAt: string;
+  repos: RepoAlerts[];
+  quota: Quota | null;
+  warnings: string[];
+}
+
+export interface ReleaseAsset {
+  name: string;
+  downloadCount: number;
+  sizeBytes: number;
+}
+
+export interface RepoRelease {
+  id: number;
+  tag: string;
+  name: string | null;
+  publishedAt: string | null;
+  htmlUrl: string;
+  prerelease: boolean;
+  draft: boolean;
+  assets: ReleaseAsset[];
+  totalDownloads: number;
+}
+
+export interface RepoReleases {
+  repo: string;
+  releases: RepoRelease[];
+  totalDownloads: number;
+  error?: string;
+}
+
+export interface ReleasesBundle {
+  username: string;
+  fetchedAt: string;
+  repos: RepoReleases[];
+  quota: Quota | null;
+  warnings: string[];
 }
