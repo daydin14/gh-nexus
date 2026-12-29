@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="nexus-dark">
+<html lang="en" data-theme="nexus-dark" data-density="comfortable" data-card-style="elevated" data-accent="blue">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/gh-nexus/favicon.svg" />
@@ -16,8 +16,12 @@
         var raw = localStorage.getItem('gh-nexus:settings');
         if (raw) {
           var data = JSON.parse(raw);
-          if (data && data.theme) {
-            document.documentElement.setAttribute('data-theme', data.theme);
+          if (data) {
+            var el = document.documentElement;
+            if (data.theme) el.setAttribute('data-theme', data.theme);
+            if (data.density) el.setAttribute('data-density', data.density);
+            if (data.cardStyle) el.setAttribute('data-card-style', data.cardStyle);
+            if (data.accent) el.setAttribute('data-accent', data.accent);
           }
         }
       } catch (e) {}
