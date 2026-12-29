@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { Link, NavLink, Route, Routes, useSearchParams } from 'react-router-dom';
 import { BoardSkeleton } from './components/placeholders';
+import AlertsPoller from './components/AlertsPoller';
 import LookupPage from './pages/LookupPage';
 import SettingsPage from './pages/SettingsPage';
 
@@ -16,6 +17,7 @@ const ComparePage = lazy(() => import('./pages/ComparePage'));
 const YearPage = lazy(() => import('./pages/YearPage'));
 const StarredPage = lazy(() => import('./pages/StarredPage'));
 const PeoplePage = lazy(() => import('./pages/PeoplePage'));
+const WatchlistPage = lazy(() => import('./pages/WatchlistPage'));
 import { useStore } from './stores/store';
 
 function Home() {
@@ -40,6 +42,7 @@ export default function App() {
           <nav className="ml-auto flex items-center gap-1">
             <NavLink to="/" className="btn btn-ghost btn-sm">Lookup</NavLink>
             <NavLink to="/compare" className="btn btn-ghost btn-sm">Compare</NavLink>
+            <NavLink to="/watchlist" className="btn btn-ghost btn-sm">Watchlist</NavLink>
             <NavLink to="/settings" className="btn btn-ghost btn-sm">Settings</NavLink>
             <button
               className="btn btn-ghost btn-sm"
@@ -68,14 +71,16 @@ export default function App() {
           <Route path="/compare" element={<ComparePage />} />
           <Route path="/compare/:a" element={<ComparePage />} />
           <Route path="/compare/:a/:b" element={<ComparePage />} />
+          <Route path="/watchlist" element={<WatchlistPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<LookupPage />} />
         </Routes>
         </Suspense>
       </div>
 
+      <AlertsPoller />
       <footer className="border-t border-base-300 py-4 text-center text-xs text-base-content/50">
-        gh-nexus v0.5.0 · public GitHub data, cached in your browser · no backend, no tracking
+        gh-nexus v0.6.0 · public GitHub data, cached in your browser · no backend, no tracking
       </footer>
     </div>
   );
