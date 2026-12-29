@@ -1,19 +1,24 @@
 import { create } from 'zustand';
 import {
-  fetchBilling, fetchDeploymentsBundle, fetchNotifications, fetchPrBundle,
-  fetchRepoDetail, fetchSnapshot, fetchTokenStatus, fetchTrafficBundle, GitHubError,
+  fetchAlertsBundle, fetchBilling, fetchContributionCalendar,
+  fetchDeploymentsBundle, fetchGists, fetchNotifications, fetchPeople,
+  fetchPrBundle, fetchReleasesBundle, fetchRepoDetail, fetchSnapshot,
+  fetchStarred, fetchTokenStatus, fetchTrafficBundle, GitHubError,
 } from '../lib/github';
 import { applyPrivateVisibility, tokenOwnerMatches } from '../lib/metrics';
 import {
-  clearAllLocalData, loadBilling, loadDeployments, loadNotifications,
-  loadPrBundle, loadRecents, loadRepoDetail, loadSettings, loadSnapshot,
-  loadTraffic, pushRecent, saveBilling, saveDeployments, saveNotifications,
-  savePrBundle, saveRepoDetail, saveSettings, saveSnapshot, saveTraffic,
-  type Settings,
+  clearAllLocalData, loadAlerts, loadBilling, loadCalendar, loadDeployments,
+  loadGists, loadNotifications, loadPeople, loadPrBundle, loadRecents,
+  loadReleases, loadRepoDetail, loadSettings, loadSnapshot, loadStarred,
+  loadTraffic, pushRecent, saveAlerts, saveBilling, saveCalendar,
+  saveDeployments, saveGists, saveNotifications, savePeople, savePrBundle,
+  saveReleases, saveRepoDetail, saveSettings, saveSnapshot, saveStarred,
+  saveTraffic, type Settings,
 } from '../lib/storage';
 import type {
-  BillingBundle, DeploymentsBundle, NotificationsBundle, PrBundle,
-  RepoDetail, Snapshot, TokenStatus, TrafficBundle,
+  AlertsBundle, BillingBundle, ContributionCalendar, DeploymentsBundle,
+  GistsBundle, NotificationsBundle, PeopleBundle, PrBundle, ReleasesBundle,
+  RepoDetail, Snapshot, StarredBundle, TokenStatus, TrafficBundle,
 } from '../lib/types';
 
 const FRESH_MS = 15 * 60 * 1000;
@@ -62,6 +67,31 @@ interface State {
   billing: BillingBundle | null;
   billingLoading: boolean;
   loadBillingFor: (username: string, force?: boolean) => Promise<void>;
+  /* Phase 5 */
+  gists: GistsBundle | null;
+  gistsLoading: boolean;
+  gistsError: string | null;
+  loadGistsFor: (username: string, force?: boolean) => Promise<void>;
+  starred: StarredBundle | null;
+  starredLoading: boolean;
+  starredError: string | null;
+  loadStarredFor: (username: string, force?: boolean) => Promise<void>;
+  people: PeopleBundle | null;
+  peopleLoading: boolean;
+  peopleError: string | null;
+  loadPeopleFor: (username: string, force?: boolean) => Promise<void>;
+  calendar: ContributionCalendar | null;
+  calendarLoading: boolean;
+  calendarError: string | null;
+  loadCalendarFor: (username: string, year: number, force?: boolean) => Promise<void>;
+  alerts: AlertsBundle | null;
+  alertsLoading: boolean;
+  alertsError: string | null;
+  loadAlertsFor: (username: string, force?: boolean) => Promise<void>;
+  releases: ReleasesBundle | null;
+  releasesLoading: boolean;
+  releasesError: string | null;
+  loadReleasesFor: (username: string, force?: boolean) => Promise<void>;
   clearAllData: () => void;
 }
 
@@ -92,6 +122,24 @@ export const useStore = create<State>((set, get) => ({
   notificationsError: null,
   billing: null,
   billingLoading: false,
+  gists: null,
+  gistsLoading: false,
+  gistsError: null,
+  starred: null,
+  starredLoading: false,
+  starredError: null,
+  people: null,
+  peopleLoading: false,
+  peopleError: null,
+  calendar: null,
+  calendarLoading: false,
+  calendarError: null,
+  alerts: null,
+  alertsLoading: false,
+  alertsError: null,
+  releases: null,
+  releasesLoading: false,
+  releasesError: null,
   compare: { a: null, b: null, loading: false, error: null },
 
   setTheme(theme) {
@@ -108,6 +156,8 @@ export const useStore = create<State>((set, get) => ({
     set({
       settings, tokenStatus: null, tokenStatusError: null,
       notifications: null, notificationsError: null, traffic: null, billing: null,
+      gists: null, gistsError: null, calendar: null, calendarError: null,
+      alerts: null, alertsError: null,
     });
   },
 
@@ -157,6 +207,9 @@ export const useStore = create<State>((set, get) => ({
       deployments: null, prBundle: null, repoDetail: null,
       tokenStatus: null, tokenStatusError: null, traffic: null, trafficError: null,
       notifications: null, notificationsError: null, billing: null,
+      gists: null, gistsError: null, starred: null, starredError: null,
+      people: null, peopleError: null, calendar: null, calendarError: null,
+      alerts: null, alertsError: null, releases: null, releasesError: null,
       compare: { a: null, b: null, loading: false, error: null },
     });
   },
@@ -258,7 +311,16 @@ export const useStore = create<State>((set, get) => ({
 
   async loadRepoDetailFor(username, repo, force = false) {
     const cached = loadRepoDetail(username, repo);
-    const incomplete = cached && get().settings.token && !cached.statusesComplete;
+    const snap = get().snapshot;
+    const isOwner = Boolean(
+      snap && snap.username.toLowerCase() === username.toLowerCase() &&
+      tokenOwnerMatches(snap.tokenOwner, username),
+    );
+    const incomplete = cached && (
+      (get().settings.token && !cached.statusesComplete) ||
+      cached.releases === undefined ||
+      (isOwner && get().settings.showPrivate && cached.alerts === undefined)
+    );
     const fresh = cached && !incomplete && Date.now() - Date.parse(cached.fetchedAt) < FRESH_MS;
     if (cached && fresh && !force) {
       set({ repoDetail: cached, repoDetailError: null });
@@ -268,7 +330,9 @@ export const useStore = create<State>((set, get) => ({
     else set({ repoDetail: null });
     set({ repoDetailLoading: true, repoDetailError: null });
     try {
-      const detail = await fetchRepoDetail(username, repo, get().settings.token || null);
+      const detail = await fetchRepoDetail(username, repo, get().settings.token || null, {
+        includeAlerts: isOwner && get().settings.showPrivate,
+      });
       saveRepoDetail(detail);
       set({ repoDetail: detail, repoDetailLoading: false });
     } catch (err) {
@@ -360,6 +424,148 @@ export const useStore = create<State>((set, get) => ({
     } catch {
       // Billing is best-effort; the Actions page shows run-time totals.
       set({ billingLoading: false });
+    }
+  },
+
+  /* ---------------- Phase 5 loaders ---------------- */
+
+  async loadGistsFor(username, force = false) {
+    const snap = get().snapshot;
+    const isOwner = Boolean(
+      snap && snap.username.toLowerCase() === username.toLowerCase() &&
+      tokenOwnerMatches(snap.tokenOwner, username),
+    );
+    const includeSecret = isOwner && get().settings.showPrivate;
+    const cached = loadGists(username);
+    // A public-only cache must refresh once secret gists are allowed, and a
+    // secret-bearing cache must never be shown in public view.
+    const usable = cached && (get().settings.showPrivate || !cached.includesSecret) ? cached : null;
+    const incomplete = usable && includeSecret && !usable.includesSecret;
+    const fresh = usable && !incomplete && Date.now() - Date.parse(usable.fetchedAt) < FRESH_MS;
+    if (usable && fresh && !force) { set({ gists: usable, gistsError: null }); return; }
+    if (usable) set({ gists: usable });
+    set({ gistsLoading: true, gistsError: null });
+    try {
+      const bundle = await fetchGists(username, get().settings.token || null, includeSecret);
+      saveGists(bundle);
+      set({ gists: bundle, gistsLoading: false });
+    } catch (err) {
+      const message = err instanceof GitHubError ? err.message : 'Could not load gists.';
+      set({
+        gistsLoading: false,
+        gistsError: usable ? `Refresh failed — showing cached gists. ${message}` : message,
+      });
+    }
+  },
+
+  async loadStarredFor(username, force = false) {
+    const cached = loadStarred(username);
+    const fresh = cached && Date.now() - Date.parse(cached.fetchedAt) < FRESH_MS;
+    if (cached && fresh && !force) { set({ starred: cached, starredError: null }); return; }
+    if (cached) set({ starred: cached });
+    set({ starredLoading: true, starredError: null });
+    try {
+      const bundle = await fetchStarred(username, get().settings.token || null);
+      saveStarred(bundle);
+      set({ starred: bundle, starredLoading: false });
+    } catch (err) {
+      const message = err instanceof GitHubError ? err.message : 'Could not load starred repos.';
+      set({
+        starredLoading: false,
+        starredError: cached ? `Refresh failed — showing cached starred repos. ${message}` : message,
+      });
+    }
+  },
+
+  async loadPeopleFor(username, force = false) {
+    const cached = loadPeople(username);
+    const fresh = cached && Date.now() - Date.parse(cached.fetchedAt) < FRESH_MS;
+    if (cached && fresh && !force) { set({ people: cached, peopleError: null }); return; }
+    if (cached) set({ people: cached });
+    set({ peopleLoading: true, peopleError: null });
+    try {
+      const bundle = await fetchPeople(username, get().settings.token || null);
+      savePeople(bundle);
+      set({ people: bundle, peopleLoading: false });
+    } catch (err) {
+      const message = err instanceof GitHubError ? err.message : 'Could not load followers.';
+      set({
+        peopleLoading: false,
+        peopleError: cached ? `Refresh failed — showing cached people. ${message}` : message,
+      });
+    }
+  },
+
+  async loadCalendarFor(username, year, force = false) {
+    const token = get().settings.token;
+    if (!token) {
+      set({ calendar: null, calendarError: 'The contribution calendar needs a saved token (GitHub GraphQL has no unauthenticated access).' });
+      return;
+    }
+    const cached = loadCalendar(username, year);
+    const fresh = cached && Date.now() - Date.parse(cached.fetchedAt) < FRESH_MS;
+    if (cached && fresh && !force) { set({ calendar: cached, calendarError: null }); return; }
+    if (cached) set({ calendar: cached });
+    set({ calendarLoading: true, calendarError: null });
+    try {
+      const calendar = await fetchContributionCalendar(username, year, token);
+      saveCalendar(calendar);
+      set({ calendar, calendarLoading: false });
+    } catch (err) {
+      const message = err instanceof GitHubError ? err.message : 'Could not load the contribution calendar.';
+      set({
+        calendarLoading: false,
+        calendarError: cached ? `Refresh failed — showing cached calendar. ${message}` : message,
+      });
+    }
+  },
+
+  async loadAlertsFor(username, force = false) {
+    const snap = get().snapshot;
+    const token = get().settings.token;
+    if (!snap || !token || snap.username.toLowerCase() !== username.toLowerCase()) return;
+    if (!tokenOwnerMatches(snap.tokenOwner, username)) return;
+    const cached = loadAlerts(username);
+    const fresh = cached && Date.now() - Date.parse(cached.fetchedAt) < FRESH_MS;
+    if (cached && fresh && !force) { set({ alerts: cached, alertsError: null }); return; }
+    if (cached) set({ alerts: cached });
+    set({ alertsLoading: true, alertsError: null });
+    try {
+      const bundle = await fetchAlertsBundle(
+        applyPrivateVisibility(snap, get().settings.showPrivate), token,
+      );
+      saveAlerts(bundle);
+      set({ alerts: bundle, alertsLoading: false });
+    } catch (err) {
+      const message = err instanceof GitHubError ? err.message : 'Could not load security alerts.';
+      set({
+        alertsLoading: false,
+        alertsError: cached ? `Refresh failed — showing cached alerts. ${message}` : message,
+      });
+    }
+  },
+
+  async loadReleasesFor(username, force = false) {
+    const snap = get().snapshot;
+    if (!snap || snap.username.toLowerCase() !== username.toLowerCase()) return;
+    const cached = loadReleases(username);
+    const fresh = cached && Date.now() - Date.parse(cached.fetchedAt) < FRESH_MS;
+    if (cached && fresh && !force) { set({ releases: cached, releasesError: null }); return; }
+    if (cached) set({ releases: cached });
+    set({ releasesLoading: true, releasesError: null });
+    try {
+      const bundle = await fetchReleasesBundle(
+        applyPrivateVisibility(snap, get().settings.showPrivate),
+        get().settings.token || null,
+      );
+      saveReleases(bundle);
+      set({ releases: bundle, releasesLoading: false });
+    } catch (err) {
+      const message = err instanceof GitHubError ? err.message : 'Could not load releases.';
+      set({
+        releasesLoading: false,
+        releasesError: cached ? `Refresh failed — showing cached releases. ${message}` : message,
+      });
     }
   },
 }));
