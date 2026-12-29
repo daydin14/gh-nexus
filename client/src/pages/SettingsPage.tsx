@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { cachedUsernames, clearSnapshots, THEMES } from '../lib/storage';
 import { useStore } from '../stores/store';
 
@@ -8,10 +8,22 @@ const READ_ONLY_SCOPES = [
 ];
 
 export default function SettingsPage() {
-  const { settings, setTheme, setToken } = useStore();
+  const {
+    settings, setTheme, setToken, tokenStatus, tokenStatusLoading,
+    tokenStatusError, checkToken, notifications, notificationsLoading,
+    notificationsError, loadNotifications, clearAllData,
+  } = useStore();
   const [tokenDraft, setTokenDraft] = useState(settings.token);
   const [saved, setSaved] = useState(false);
   const [cached, setCached] = useState(cachedUsernames());
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+
+  useEffect(() => {
+    if (settings.token) {
+      void checkToken();
+      void loadNotifications();
+    }
+  }, [settings.token, checkToken, loadNotifications]);
 
   return (
     <main className="mx-auto w-full max-w-2xl px-4 py-8">
@@ -40,6 +52,7 @@ export default function SettingsPage() {
               </span>
             </li>
             <li>Do not grant Secrets, Variables, Webhooks, or any write permission — a dashboard only ever looks.</li>
+            <li>Traffic, private repos, Pages build status, and notifications unlock when you look up your own username.</li>
           </ol>
           <div className="flex gap-2">
             <input
@@ -68,8 +81,95 @@ export default function SettingsPage() {
           </div>
           {saved && <p className="text-sm text-success">Token saved in this browser.</p>}
           {settings.token && !saved && <p className="text-sm text-base-content/60">A token is saved in this browser.</p>}
+
+          {settings.token && (
+            <div className="rounded-box bg-base-100 p-3 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <strong>Token status</strong>
+                <button
+                  className="btn btn-xs btn-ghost ml-auto"
+                  onClick={() => void checkToken()}
+                  disabled={tokenStatusLoading}
+                >
+                  {tokenStatusLoading ? 'checking…' : 'Re-check'}
+                </button>
+              </div>
+              {tokenStatusError && <p className="mt-1 text-error">{tokenStatusError}</p>}
+              {tokenStatus ? (
+                <ul className="mt-1 space-y-1 text-base-content/70">
+                  <li className="flex items-center gap-2">
+                    <img src={tokenStatus.avatarUrl} alt="" className="h-5 w-5 rounded-full" />
+                    Owner:{' '}
+                    <a href={tokenStatus.htmlUrl} target="_blank" rel="noreferrer" className="link link-hover font-medium">
+                      @{tokenStatus.owner}
+                    </a>
+                  </li>
+                  <li>
+                    Scopes:{' '}
+                    {tokenStatus.scopes
+                      ? tokenStatus.scopes.join(', ')
+                      : 'not exposed by GitHub for fine-grained tokens — permissions are whatever you granted at creation (keep them read-only)'}
+                  </li>
+                  {tokenStatus.quota && (
+                    <li>
+                      API quota: {tokenStatus.quota.remaining.toLocaleString()} /{' '}
+                      {tokenStatus.quota.limit.toLocaleString()} left
+                      {tokenStatus.quota.resetAt &&
+                        ` · resets ${new Date(tokenStatus.quota.resetAt).toLocaleTimeString()}`}
+                    </li>
+                  )}
+                  <li className="text-xs text-base-content/50">
+                    Checked {new Date(tokenStatus.checkedAt).toLocaleString()}. Private
+                    repos, traffic, and notifications unlock only when you look up
+                    @{tokenStatus.owner}.
+                  </li>
+                </ul>
+              ) : !tokenStatusError && (
+                <p className="mt-1 text-base-content/60">Verifying with GitHub…</p>
+              )}
+            </div>
+          )}
         </div>
       </section>
+
+      {settings.token && (
+        <section className="card mt-4 bg-base-200 shadow-sm">
+          <div className="card-body gap-3 p-5">
+            <h2 className="card-title text-lg">
+              Notifications{' '}
+              {notifications && notifications.unread > 0 && (
+                <span className="badge badge-primary badge-sm">{notifications.unread} unread</span>
+              )}
+            </h2>
+            {notificationsError && <p className="text-sm text-warning">{notificationsError}</p>}
+            {!notifications ? (
+              <p className="text-sm text-base-content/60">
+                {notificationsLoading ? 'Loading notifications…' : 'Notifications load with your token.'}
+              </p>
+            ) : notifications.items.length === 0 ? (
+              <p className="text-sm text-base-content/60">No recent notifications. Inbox zero. 🎉</p>
+            ) : (
+              <ul className="space-y-1 text-sm">
+                {notifications.items.slice(0, 10).map((n) => (
+                  <li key={n.id} className="flex items-baseline gap-2">
+                    {n.unread && <span className="badge badge-primary badge-xs shrink-0">new</span>}
+                    <span className="min-w-0 truncate">
+                      <span className="font-medium">{n.repoFullName}</span> — {n.title}
+                    </span>
+                    <span className="ml-auto shrink-0 text-xs text-base-content/50">
+                      {n.reason} · {new Date(n.updatedAt).toLocaleDateString()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="text-xs text-base-content/50">
+              Read-only summary — gh-nexus never marks notifications as read
+              or writes anything to GitHub.
+            </p>
+          </div>
+        </section>
+      )}
 
       <section className="card mt-4 bg-base-200 shadow-sm">
         <div className="card-body gap-3 p-5">
@@ -95,7 +195,7 @@ export default function SettingsPage() {
             Snapshots are cached in this browser so repeat views don't spend API quota.
             {cached.length > 0 ? ` Cached: ${cached.join(', ')}.` : ' Nothing cached yet.'}
           </p>
-          <div>
+          <div className="flex flex-wrap gap-2">
             <button
               className="btn btn-sm btn-outline btn-error"
               disabled={cached.length === 0}
@@ -103,7 +203,37 @@ export default function SettingsPage() {
             >
               Clear cached snapshots
             </button>
+            {confirmClearAll ? (
+              <>
+                <button
+                  className="btn btn-sm btn-error"
+                  onClick={() => {
+                    clearAllData();
+                    setCached([]);
+                    setTokenDraft('');
+                    setSaved(false);
+                    setConfirmClearAll(false);
+                  }}
+                >
+                  Yes, delete token + all local data
+                </button>
+                <button className="btn btn-sm btn-ghost" onClick={() => setConfirmClearAll(false)}>
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                className="btn btn-sm btn-outline btn-error"
+                onClick={() => setConfirmClearAll(true)}
+              >
+                Clear all local data…
+              </button>
+            )}
           </div>
+          <p className="text-xs text-base-content/50">
+            “Clear all local data” removes the saved token, theme choice,
+            recent lookups, and every cached snapshot/bundle from this browser.
+          </p>
         </div>
       </section>
     </main>
