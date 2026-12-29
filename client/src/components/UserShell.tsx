@@ -2,6 +2,8 @@ import { useEffect, type ReactNode } from 'react';
 import { Link, NavLink, useParams } from 'react-router-dom';
 import { BoardSkeleton } from './placeholders';
 import type { Snapshot } from '../lib/types';
+import { applyPrivateVisibility } from '../lib/metrics';
+import PrivateToggle from './PrivateToggle';
 import { useStore } from '../stores/store';
 
 /** Tab bar shared by all per-user pages. */
@@ -14,6 +16,7 @@ export function UserTabs({ username }: { username: string }) {
       <NavLink to={`/u/${username}/actions`} className={tab}>Actions</NavLink>
       <NavLink to={`/u/${username}/sites`} className={tab}>Deployments &amp; sites</NavLink>
       <NavLink to={`/u/${username}/prs`} className={tab}>Pull requests</NavLink>
+      <NavLink to={`/u/${username}/year/${new Date().getFullYear()}`} className={tab}>Year in review</NavLink>
     </div>
   );
 }
@@ -29,14 +32,17 @@ export default function UserShell({
 }) {
   const params = useParams();
   const username = params.username ?? '';
-  const { snapshot, loading, error, staleBanner, loadUser } = useStore();
+  const { snapshot, loading, error, staleBanner, loadUser, settings } = useStore();
 
   useEffect(() => {
     if (username) void loadUser(username);
   }, [username, loadUser]);
 
-  const snap =
+  const rawSnap =
     snapshot && snapshot.username.toLowerCase() === username.toLowerCase() ? snapshot : null;
+  // Data-layer filtering: children only ever see the visible snapshot.
+  const snap = rawSnap ? applyPrivateVisibility(rawSnap, settings.showPrivate) : null;
+  const hasPrivate = Boolean(rawSnap?.repos.some((r) => r.private));
 
   if (!username) {
     return (
@@ -78,6 +84,7 @@ export default function UserShell({
             {loading && ' · refreshing…'}
           </p>
         </div>
+        <PrivateToggle hasPrivate={hasPrivate} />
         <button
           className="btn btn-sm btn-outline"
           onClick={() => void loadUser(username, true)}
