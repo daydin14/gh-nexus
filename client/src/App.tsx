@@ -14,6 +14,8 @@ const PrsPage = lazy(() => import('./pages/PrsPage'));
 const RepoPage = lazy(() => import('./pages/RepoPage'));
 const ComparePage = lazy(() => import('./pages/ComparePage'));
 const YearPage = lazy(() => import('./pages/YearPage'));
+const StarredPage = lazy(() => import('./pages/StarredPage'));
+const PeoplePage = lazy(() => import('./pages/PeoplePage'));
 import { useStore } from './stores/store';
 
 function Home() {
@@ -61,6 +63,8 @@ export default function App() {
           <Route path="/u/:username/prs" element={<PrsPage />} />
           <Route path="/u/:username/r/:repo" element={<RepoPage />} />
           <Route path="/u/:username/year/:year" element={<YearPage />} />
+          <Route path="/u/:username/starred" element={<StarredPage />} />
+          <Route path="/u/:username/people" element={<PeoplePage />} />
           <Route path="/compare" element={<ComparePage />} />
           <Route path="/compare/:a" element={<ComparePage />} />
           <Route path="/compare/:a/:b" element={<ComparePage />} />
@@ -71,7 +75,7 @@ export default function App() {
       </div>
 
       <footer className="border-t border-base-300 py-4 text-center text-xs text-base-content/50">
-        gh-nexus v0.4.0 · public GitHub data, cached in your browser · no backend, no tracking
+        gh-nexus v0.5.0 · public GitHub data, cached in your browser · no backend, no tracking
       </footer>
     </div>
   );
