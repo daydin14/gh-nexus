@@ -280,3 +280,27 @@ describe('aggregatePrStats', () => {
     expect(aggregatePrStats([], 'u')).toMatchObject({ total: 0, mergeRate: null, medianTimeToMergeHours: null });
   });
 });
+
+import { deploymentStatusTargets } from './github';
+
+describe('deploymentStatusTargets (token-aware status fetching)', () => {
+  const dep = (id: number, environment: string, createdAt: string): Deployment => ({
+    id, repo: 'demo', environment, ref: 'main', sha: 'abc', createdAt,
+    state: null, stateAt: null, environmentUrl: null, htmlUrl: null,
+  });
+  const deployments = [
+    dep(1, 'github-pages', '2026-12-01T00:00:00Z'),
+    dep(2, 'github-pages', '2026-12-03T00:00:00Z'),
+    dep(3, 'preview', '2026-12-02T00:00:00Z'),
+  ];
+  it('without a token, targets only the newest deployment per environment', () => {
+    expect(deploymentStatusTargets(deployments, null).map((d) => d.id).sort()).toEqual([2, 3]);
+  });
+  it('with a token, targets every deployment', () => {
+    expect(deploymentStatusTargets(deployments, 'tok')).toHaveLength(3);
+  });
+  it('handles empty input', () => {
+    expect(deploymentStatusTargets([], null)).toEqual([]);
+    expect(deploymentStatusTargets([], 'tok')).toEqual([]);
+  });
+});
