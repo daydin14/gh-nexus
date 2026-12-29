@@ -1,6 +1,7 @@
 import type {
-  BillingBundle, DeploymentsBundle, NotificationsBundle, PrBundle,
-  RepoDetail, Snapshot, TrafficBundle,
+  AlertsBundle, BillingBundle, ContributionCalendar, DeploymentsBundle,
+  GistsBundle, NotificationsBundle, PeopleBundle, PrBundle, ReleasesBundle,
+  RepoDetail, Snapshot, StarredBundle, TrafficBundle,
 } from './types';
 import { DEFAULT_REPO_FILTERS, type RepoFilters } from './metrics';
 
@@ -113,6 +114,22 @@ export const saveNotifications = (b: NotificationsBundle) => saveBundle('gh-nexu
 export const loadBilling = (u: string) => loadBundle<BillingBundle>(bundleKey('billing', u));
 export const saveBilling = (b: BillingBundle) => saveBundle(bundleKey('billing', b.username), b);
 
+/* Phase 5 lazy bundles. */
+export const loadGists = (u: string) => loadBundle<GistsBundle>(bundleKey('gists', u));
+export const saveGists = (b: GistsBundle) => saveBundle(bundleKey('gists', b.username), b);
+export const loadStarred = (u: string) => loadBundle<StarredBundle>(bundleKey('starred', u));
+export const saveStarred = (b: StarredBundle) => saveBundle(bundleKey('starred', b.username), b);
+export const loadPeople = (u: string) => loadBundle<PeopleBundle>(bundleKey('people', u));
+export const savePeople = (b: PeopleBundle) => saveBundle(bundleKey('people', b.username), b);
+const calendarKey = (u: string, year: number) => `gh-nexus:calendar:${u.toLowerCase()}:${year}`;
+export const loadCalendar = (u: string, year: number) =>
+  loadBundle<ContributionCalendar>(calendarKey(u, year));
+export const saveCalendar = (c: ContributionCalendar) => saveBundle(calendarKey(c.username, c.year), c);
+export const loadAlerts = (u: string) => loadBundle<AlertsBundle>(bundleKey('alerts', u));
+export const saveAlerts = (b: AlertsBundle) => saveBundle(bundleKey('alerts', b.username), b);
+export const loadReleases = (u: string) => loadBundle<ReleasesBundle>(bundleKey('releases', u));
+export const saveReleases = (b: ReleasesBundle) => saveBundle(bundleKey('releases', b.username), b);
+
 /** Remove everything gh-nexus stored: token, theme, recents, all caches. */
 export function clearAllLocalData(): void {
   for (let i = localStorage.length - 1; i >= 0; i--) {
@@ -207,6 +224,12 @@ export function exportAllJson(
     traffic?: TrafficBundle | null;
     notifications?: NotificationsBundle | null;
     billing?: BillingBundle | null;
+    gists?: GistsBundle | null;
+    starred?: StarredBundle | null;
+    people?: PeopleBundle | null;
+    calendar?: ContributionCalendar | null;
+    alerts?: AlertsBundle | null;
+    releases?: ReleasesBundle | null;
   },
 ): void {
   download(
@@ -219,12 +242,36 @@ export function exportAllJson(
         traffic: extras.traffic ?? null,
         notifications: extras.notifications ?? null,
         billing: extras.billing ?? null,
+        gists: extras.gists ?? null,
+        starred: extras.starred ?? null,
+        people: extras.people ?? null,
+        contributionCalendar: extras.calendar ?? null,
+        securityAlerts: extras.alerts ?? null,
+        releases: extras.releases ?? null,
       },
       null,
       2,
     ),
     'application/json',
   );
+}
+
+export function exportStarredCsv(bundle: StarredBundle): void {
+  const header = 'repo,language,stars,forks,starred_at,pushed_at,url';
+  const rows = bundle.items.map((i) =>
+    [i.repo.fullName, i.repo.language, i.repo.stars, i.repo.forks, i.starredAt, i.repo.pushedAt, i.repo.htmlUrl]
+      .map(csvEsc).join(','),
+  );
+  download(`gh-nexus-${bundle.username}-starred.csv`, [header, ...rows].join('\n'), 'text/csv');
+}
+
+export function exportAlertsCsv(bundle: AlertsBundle): void {
+  const header = 'repo,state,open_alerts,critical,high,medium,low,unknown';
+  const rows = bundle.repos.map((r) =>
+    [r.repo, r.state, r.total, r.bySeverity.critical, r.bySeverity.high, r.bySeverity.medium, r.bySeverity.low, r.bySeverity.unknown]
+      .map(csvEsc).join(','),
+  );
+  download(`gh-nexus-${bundle.username}-security-alerts.csv`, [header, ...rows].join('\n'), 'text/csv');
 }
 
 /* Phase 4: per-user repo filter persistence. */
