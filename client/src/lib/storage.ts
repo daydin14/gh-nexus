@@ -3,10 +3,15 @@ import type {
   GistsBundle, NotificationsBundle, PeopleBundle, PrBundle, ReleasesBundle,
   RepoDetail, Snapshot, StarredBundle, TrafficBundle,
 } from './types';
-import { DEFAULT_REPO_FILTERS, type RepoFilters } from './metrics';
+import {
+  DEFAULT_REPO_FILTERS, normalizeWatchlist, type RepoFilters,
+} from './metrics';
 
 const SETTINGS_KEY = 'gh-nexus:settings';
 const RECENTS_KEY = 'gh-nexus:recents';
+const WATCHLIST_KEY = 'gh-nexus:watchlist';
+const SEEN_FAILURES_KEY = 'gh-nexus:alerts-seen';
+const LAST_ALERT_CHECK_KEY = 'gh-nexus:alerts-last-check';
 const snapshotKey = (username: string) => `gh-nexus:snapshot:${username.toLowerCase()}`;
 
 export interface Settings {
@@ -14,6 +19,8 @@ export interface Settings {
   theme: string;
   /** Phase 4: show private repos (token owner only). Default on; off = public view. */
   showPrivate: boolean;
+  /** Phase 6: in-tab workflow-failure alerts for the watchlist. Default off (opt-in). */
+  failureAlerts: boolean;
 }
 
 export const THEMES = [
@@ -25,10 +32,15 @@ export function loadSettings(): Settings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<Settings>;
-      return { token: parsed.token ?? '', theme: parsed.theme ?? 'nexus-dark', showPrivate: parsed.showPrivate ?? true };
+      return {
+        token: parsed.token ?? '',
+        theme: parsed.theme ?? 'nexus-dark',
+        showPrivate: parsed.showPrivate ?? true,
+        failureAlerts: parsed.failureAlerts ?? false,
+      };
     }
   } catch { /* corrupted storage — fall through to defaults */ }
-  return { token: '', theme: 'nexus-dark', showPrivate: true };
+  return { token: '', theme: 'nexus-dark', showPrivate: true, failureAlerts: false };
 }
 
 export function saveSettings(settings: Settings): void {
@@ -71,12 +83,62 @@ export function cachedUsernames(): string[] {
 }
 
 export function clearSnapshots(): void {
+  // Keep settings, recents, the watchlist, and alert bookkeeping (seen
+  // failure ids, so clearing caches doesn't re-alert old failures).
+  const keep = new Set([
+    SETTINGS_KEY, RECENTS_KEY, WATCHLIST_KEY, SEEN_FAILURES_KEY, LAST_ALERT_CHECK_KEY,
+  ]);
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const key = localStorage.key(i);
-    if (key?.startsWith('gh-nexus:') && key !== SETTINGS_KEY && key !== RECENTS_KEY) {
+    if (key?.startsWith('gh-nexus:') && !keep.has(key)) {
       localStorage.removeItem(key);
     }
   }
+}
+
+/* Phase 6: watchlist + failure-alert bookkeeping. */
+
+export function loadWatchlist(): string[] {
+  try {
+    const raw = localStorage.getItem(WATCHLIST_KEY);
+    return raw ? normalizeWatchlist(JSON.parse(raw) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveWatchlist(list: string[]): void {
+  try { localStorage.setItem(WATCHLIST_KEY, JSON.stringify(normalizeWatchlist(list))); } catch { /* best-effort */ }
+}
+
+export function loadSeenFailureIds(): number[] {
+  try {
+    const raw = localStorage.getItem(SEEN_FAILURES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveSeenFailureIds(ids: number[]): void {
+  try { localStorage.setItem(SEEN_FAILURES_KEY, JSON.stringify(ids)); } catch { /* best-effort */ }
+}
+
+export function loadLastAlertCheck(): string | null {
+  try {
+    const raw = localStorage.getItem(LAST_ALERT_CHECK_KEY);
+    return raw && !Number.isNaN(Date.parse(raw)) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastAlertCheck(iso: string): void {
+  try { localStorage.setItem(LAST_ALERT_CHECK_KEY, iso); } catch { /* best-effort */ }
 }
 
 /* Phase 2 lazy bundles, cached alongside the snapshot. */
