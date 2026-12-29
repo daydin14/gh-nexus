@@ -1,4 +1,4 @@
-import type { Snapshot } from './types';
+import type { DeploymentsBundle, PrBundle, RepoDetail, Snapshot } from './types';
 
 const SETTINGS_KEY = 'gh-nexus:settings';
 const RECENTS_KEY = 'gh-nexus:recents';
@@ -66,9 +66,38 @@ export function cachedUsernames(): string[] {
 export function clearSnapshots(): void {
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const key = localStorage.key(i);
-    if (key?.startsWith('gh-nexus:snapshot:')) localStorage.removeItem(key);
+    if (key?.startsWith('gh-nexus:') && key !== SETTINGS_KEY && key !== RECENTS_KEY) {
+      localStorage.removeItem(key);
+    }
   }
 }
+
+/* Phase 2 lazy bundles, cached alongside the snapshot. */
+
+const bundleKey = (kind: string, username: string) =>
+  `gh-nexus:${kind}:${username.toLowerCase()}`;
+const repoDetailKey = (username: string, repo: string) =>
+  `gh-nexus:repo:${username.toLowerCase()}/${repo.toLowerCase()}`;
+
+function loadBundle<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveBundle(key: string, value: unknown): void {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* cache is best-effort */ }
+}
+
+export const loadDeployments = (u: string) => loadBundle<DeploymentsBundle>(bundleKey('deployments', u));
+export const saveDeployments = (b: DeploymentsBundle) => saveBundle(bundleKey('deployments', b.username), b);
+export const loadPrBundle = (u: string) => loadBundle<PrBundle>(bundleKey('prs', u));
+export const savePrBundle = (b: PrBundle) => saveBundle(bundleKey('prs', b.username), b);
+export const loadRepoDetail = (u: string, r: string) => loadBundle<RepoDetail>(repoDetailKey(u, r));
+export const saveRepoDetail = (d: RepoDetail) => saveBundle(repoDetailKey(d.username, d.repo), d);
 
 export function loadRecents(): string[] {
   try {
@@ -109,4 +138,48 @@ export function exportReposCsv(snap: Snapshot): void {
       .map(esc).join(','),
   );
   download(`gh-nexus-${snap.username}-repos.csv`, [header, ...rows].join('\n'), 'text/csv');
+}
+
+const csvEsc = (v: string | number | boolean | null) => {
+  const s = v === null ? '' : String(v);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+export function exportRunsCsv(snap: Snapshot): void {
+  const header = 'repo,workflow,run_number,status,conclusion,event,branch,created_at,duration_sec,url';
+  const rows = snap.runs.map((r) =>
+    [r.repo, r.workflowName, r.runNumber, r.status, r.conclusion, r.event, r.branch, r.createdAt, r.durationSec, r.htmlUrl]
+      .map(csvEsc).join(','),
+  );
+  download(`gh-nexus-${snap.username}-runs.csv`, [header, ...rows].join('\n'), 'text/csv');
+}
+
+export function exportDeploymentsCsv(bundle: DeploymentsBundle): void {
+  const header = 'repo,environment,ref,sha,created_at,state,state_at,live_url';
+  const rows = bundle.deployments.map((d) =>
+    [d.repo, d.environment, d.ref, d.sha, d.createdAt, d.state, d.stateAt, d.environmentUrl]
+      .map(csvEsc).join(','),
+  );
+  download(`gh-nexus-${bundle.username}-deployments.csv`, [header, ...rows].join('\n'), 'text/csv');
+}
+
+export function exportPrsCsv(bundle: PrBundle): void {
+  const header = 'repo,number,title,state,created_at,closed_at,merged_at,url';
+  const rows = bundle.items.map((p) =>
+    [p.repoFullName, p.number, p.title, p.state, p.createdAt, p.closedAt, p.mergedAt, p.htmlUrl]
+      .map(csvEsc).join(','),
+  );
+  download(`gh-nexus-${bundle.username}-prs.csv`, [header, ...rows].join('\n'), 'text/csv');
+}
+
+/** Full export: snapshot plus any Phase 2 bundles already loaded. */
+export function exportAllJson(
+  snap: Snapshot,
+  extras: { deployments?: DeploymentsBundle | null; prs?: PrBundle | null },
+): void {
+  download(
+    `gh-nexus-${snap.username}.json`,
+    JSON.stringify({ snapshot: snap, deployments: extras.deployments ?? null, pullRequests: extras.prs ?? null }, null, 2),
+    'application/json',
+  );
 }
