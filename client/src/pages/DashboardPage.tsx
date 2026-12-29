@@ -3,7 +3,8 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ContributionHeatmap, DeployChart, Heatmap, LanguageDonut } from '../components/charts';
 import {
   activityHeatmap, aggregateDownloads, aggregateTraffic, applyPrivateVisibility,
-  ciSuccessRate, deployFrequency, deploysInLastDays, filterDeployments,
+  ciRateDelta, ciRateSparkline, ciSuccessRate, deployFrequency, deploySparkline,
+  deploysDelta, deploysInLastDays, filterDeployments,
   filterGists, filterPrItems, filterRepoRows, filterRepos, filterTraffic,
   gistLanguage, healthScore, languageBreakdown, latestRunByRepo,
   medianDurationSec, needsAttention, privateRepoNames, repoFilterOptions,
@@ -16,49 +17,23 @@ import {
   exportAlertsCsv, exportAllJson, exportReposCsv, loadRepoFilters, saveRepoFilters,
 } from '../lib/storage';
 import PrivateToggle from '../components/PrivateToggle';
+import { CiChip, HealthRing, KpiTile, StatusChip } from '../components/ui';
 import { downloadShareCard } from '../lib/shareCard';
 import type { Repo, WorkflowRun } from '../lib/types';
 import { useStore } from '../stores/store';
 
 
-function Kpi({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return (
-    <div className="stat rounded-box bg-base-200 shadow-sm">
-      <div className="stat-title">{label}</div>
-      <div className="stat-value text-2xl sm:text-3xl">{value}</div>
-      {sub && <div className="stat-desc">{sub}</div>}
-    </div>
-  );
-}
-
-function CiDot({ run }: { run: WorkflowRun | undefined }) {
-  if (!run) return <span className="badge badge-ghost badge-sm" title="No workflow runs loaded">no CI data</span>;
-  const color =
-    run.conclusion === 'success' ? 'badge-success'
-    : run.conclusion === 'failure' ? 'badge-error'
-    : 'badge-warning';
-  return (
-    <a href={run.htmlUrl} target="_blank" rel="noreferrer" className={`badge badge-sm ${color}`}
-       title={`${run.workflowName} #${run.runNumber}: ${run.conclusion ?? run.status}`}>
-      CI {run.conclusion ?? run.status}
-    </a>
-  );
-}
-
 function RepoCard({ repo, run, now, username }: { repo: Repo; run: WorkflowRun | undefined; now: Date; username: string }) {
   const score = healthScore(repo, run, now);
   const pagesUrl = repo.homepage || (repo.hasPages ? `https://${repo.fullName.split('/')[0]}.github.io/${repo.name}/` : null);
   return (
-    <div className="card bg-base-200 shadow-sm">
+    <div className="card nx-repo-card bg-base-200 shadow-sm">
       <div className="card-body gap-2 p-4">
         <div className="flex items-start justify-between gap-2">
           <Link to={`/u/${username}/r/${repo.name}`} className="link link-hover font-semibold break-all">
             {repo.name}
           </Link>
-          <span className={`badge badge-sm ${score >= 75 ? 'badge-success' : score >= 50 ? 'badge-warning' : 'badge-error'}`}
-                title="Health score — formula at the bottom of this page">
-            {score}
-          </span>
+          <HealthRing score={score} />
         </div>
         {repo.description && <p className="text-sm text-base-content/70 line-clamp-2">{repo.description}</p>}
         <div className="flex flex-wrap items-center gap-2 text-xs text-base-content/60">
@@ -72,7 +47,7 @@ function RepoCard({ repo, run, now, username }: { repo: Repo; run: WorkflowRun |
           {repo.fork && <span className="badge badge-ghost badge-sm">fork</span>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <CiDot run={run} />
+          <CiChip run={run} />
           <Link to={`/u/${username}/r/${repo.name}`} className="btn btn-xs btn-ghost">Details</Link>
           {pagesUrl && (
             <a href={pagesUrl} target="_blank" rel="noreferrer" className="btn btn-xs btn-outline">
@@ -230,10 +205,6 @@ export default function DashboardPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <PrivateToggle hasPrivate={hasPrivate} />
-          <button className="btn btn-sm btn-outline" onClick={() => void loadUser(username, true)} disabled={loading}>
-            {loading ? <span className="loading loading-spinner loading-xs" /> : 'Refresh'}
-          </button>
           <button
             className="btn btn-sm btn-outline"
             onClick={() => {
@@ -270,21 +241,49 @@ export default function DashboardPage() {
         </div>
       </header>
       {shareError && <div className="alert alert-error mt-4"><span>{shareError}</span></div>}
-      <UserTabs username={profile.login} />
+      {/* Sticky: tabs + private toggle + refresh pinned under the navbar. */}
+      <div className="nx-board-bar mt-4 flex items-center gap-2">
+        <UserTabs username={profile.login} />
+        <span className="flex shrink-0 items-center gap-2 py-1">
+          <PrivateToggle hasPrivate={hasPrivate} />
+          <button className="btn btn-sm btn-outline" onClick={() => void loadUser(username, true)} disabled={loading}>
+            {loading ? <span className="loading loading-spinner loading-xs" /> : 'Refresh'}
+          </button>
+        </span>
+      </div>
 
       <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Kpi label="Repositories" value={String(snap.repos.length)}
+        <KpiTile icon="📦" label="Repositories" value={String(snap.repos.length)}
              sub={snap.includesPrivate
-               ? `${profile.publicRepos} public · ${snap.repos.filter((r) => r.private).length} private (this browser only)`
+               ? `${profile.publicRepos} public · ${snap.repos.filter((r) => r.private).length} private · this browser`
                : hasPrivate && !showPrivate
-                 ? 'public view — private repos hidden'
+                 ? 'public view — private hidden'
                  : `${profile.publicRepos} public`} />
-        <Kpi label="Total stars" value={String(totalStars(snap.repos))} />
-        <Kpi label="Deploys / 30d" value={String(derived.deploys30)} sub="successful deploy runs" />
-        <Kpi label="CI success" value={derived.ci === null ? '—' : `${derived.ci}%`}
-             sub={derived.medianRun ? `median run ${Math.round(derived.medianRun / 60 * 10) / 10} min` : undefined} />
-        <Kpi label="Shipping streak" value={`${derived.streak}d`} sub="consecutive active days" />
-        <Kpi label="Followers" value={String(profile.followers)} sub={`following ${profile.following}`} />
+        <KpiTile icon="⭐" label="Total stars" value={String(totalStars(snap.repos))} />
+        <KpiTile icon="🚀" label="Deploys / 30d" value={String(derived.deploys30)}
+             sub="successful deploy runs"
+             spark={deploySparkline(snap.runs, 12, now)} sparkLabel="Deploys per week, last 12 weeks"
+             delta={(() => {
+               const d = deploysDelta(snap.runs, 30, now);
+               return {
+                 text: `${d.delta >= 0 ? '+' : ''}${d.delta}`,
+                 direction: d.direction,
+                 title: `vs previous 30 days (${d.previous} deploys)`,
+               };
+             })()} />
+        <KpiTile icon="✅" label="CI success" value={derived.ci === null ? '—' : `${derived.ci}%`}
+             sub={derived.medianRun ? `median run ${Math.round(derived.medianRun / 60 * 10) / 10} min` : undefined}
+             spark={ciRateSparkline(snap.runs, 12, now)} sparkLabel="CI success % per week, last 12 weeks"
+             delta={(() => {
+               const d = ciRateDelta(snap.runs, 30, now);
+               return d ? {
+                 text: `${d.deltaPp >= 0 ? '+' : ''}${d.deltaPp}pp`,
+                 direction: d.deltaPp > 0 ? 'up' as const : d.deltaPp < 0 ? 'down' as const : 'flat' as const,
+                 title: `vs previous 30 days (${d.previous}% success)`,
+               } : undefined;
+             })()} />
+        <KpiTile icon="🔥" label="Shipping streak" value={`${derived.streak}d`} sub="consecutive active days" />
+        <KpiTile icon="👥" label="Followers" value={String(profile.followers)} sub={`following ${profile.following}`} />
       </section>
 
       {isTokenOwner && showPrivate && (
@@ -366,9 +365,15 @@ export default function DashboardPage() {
             <h2 className="card-title text-base">⚠ Needs attention</h2>
             <ul className="space-y-1 text-sm">
               {derived.attention.map((item) => (
-                <li key={`${item.kind}-${item.repo}`}>
-                  <a href={item.url} target="_blank" rel="noreferrer" className="link link-hover font-medium">{item.repo}</a>
-                  {' — '}{item.detail}
+                <li key={`${item.kind}-${item.repo}`} className="flex flex-wrap items-center gap-2">
+                  <StatusChip
+                    tone={item.kind === 'stale-issues' ? 'warning' : 'error'}
+                    label={item.kind === 'failing-ci' ? 'CI failing'
+                      : item.kind === 'security-alerts' ? 'security' : 'stale'}
+                    href={item.url}
+                  />
+                  <Link to={`/u/${profile.login}/r/${item.repo}`} className="link link-hover font-medium">{item.repo}</Link>
+                  <span className="min-w-0 text-base-content/70">{item.detail}</span>
                 </li>
               ))}
             </ul>
@@ -382,9 +387,7 @@ export default function DashboardPage() {
             <h2 className="card-title text-base">
               🛡 Security alerts (Dependabot)
               {alertsBundle && rollupAlerts(alertsBundle.repos).totalOpen > 0 && (
-                <span className="badge badge-error badge-sm">
-                  {rollupAlerts(alertsBundle.repos).totalOpen} open
-                </span>
+                <StatusChip tone="error" label={`${rollupAlerts(alertsBundle.repos).totalOpen} open`} />
               )}
               <span className="ml-auto flex gap-1">
                 {alertsBundle && (
@@ -427,7 +430,7 @@ export default function DashboardPage() {
                   {rollupAlerts(alertsBundle.repos).ranked.slice(0, 6).map((r) => (
                     <li key={r.repo} className="flex flex-wrap items-baseline gap-2">
                       <Link to={`/u/${profile.login}/r/${r.repo}`} className="link link-hover font-medium">{r.repo}</Link>
-                      <span className="badge badge-error badge-sm">{r.total}{r.truncated ? '+' : ''} open</span>
+                      <StatusChip tone="error" label={`${r.total}${r.truncated ? '+' : ''} open`} />
                       <span className="min-w-0 truncate text-base-content/60">
                         {r.topAlerts[0] ? `${r.topAlerts[0].packageName}: ${r.topAlerts[0].summary}` : ''}
                       </span>
