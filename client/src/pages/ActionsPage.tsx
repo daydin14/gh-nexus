@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { SuccessTrendChart } from '../components/charts';
 import UserShell, { fmtAgo, fmtDuration } from '../components/UserShell';
+import { EmptyState } from '../components/placeholders';
 import {
   ciSuccessRate, currentlyFailing, medianDurationSec, successTrend, workflowStats,
   type WorkflowStat,
@@ -54,10 +55,13 @@ function ActionsBoard({ snap, username }: { snap: Snapshot; username: string }) 
 
   if (snap.runs.length === 0) {
     return (
-      <p className="mt-8 text-base-content/70">
-        No workflow runs loaded for {username}. Either these repos have no GitHub Actions,
-        or runs could not be fetched within the rate-limit budget — see warnings above.
-      </p>
+      <EmptyState icon="⚙️" title="No workflow runs yet">
+        <p>
+          No GitHub Actions runs were loaded for {username}. These repos may not
+          use Actions, or runs could not be fetched within the rate-limit
+          budget — check any warnings above, then try Refresh.
+        </p>
+      </EmptyState>
     );
   }
 
@@ -162,7 +166,7 @@ function ActionsBoard({ snap, username }: { snap: Snapshot; username: string }) 
           </button>
         </div>
         <div className="mt-3 overflow-x-auto rounded-box bg-base-200 shadow-sm">
-          <table className="table table-sm">
+          <table className="table table-sm min-w-[640px]">
             <thead>
               <tr><th>Repo / workflow</th><th>Runs</th><th>Success</th><th>Duration</th><th>Latest</th><th>Flaky?</th></tr>
             </thead>
