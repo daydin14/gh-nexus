@@ -5,16 +5,7 @@ import { EmptyState } from '../components/placeholders';
 import { filterPrItems, privateRepoNames, yearInReview } from '../lib/metrics';
 import type { Snapshot } from '../lib/types';
 import { useStore } from '../stores/store';
-
-function Kpi({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return (
-    <div className="stat rounded-box bg-base-200 shadow-sm">
-      <div className="stat-title">{label}</div>
-      <div className="stat-value text-2xl sm:text-3xl">{value}</div>
-      {sub && <div className="stat-desc">{sub}</div>}
-    </div>
-  );
-}
+import { KpiTile } from '../components/ui';
 
 function YearBoard({ snap, username, year }: { snap: Snapshot; username: string; year: number }) {
   const { prBundle, loadPrsFor, settings, snapshot } = useStore();
@@ -65,15 +56,17 @@ function YearBoard({ snap, username, year }: { snap: Snapshot; username: string;
       ) : (
         <>
           <section className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-            <Kpi label="Deploys" value={String(stats.deploys)} sub="successful deploy runs" />
-            <Kpi label="Workflow runs" value={String(stats.runs)}
+            <KpiTile icon="🚀" label="Deploys" value={String(stats.deploys)} sub="successful deploy runs"
+                     spark={stats.monthly.map((m) => m.deploys)}
+                     sparkLabel={`Deploys per month in ${year}`} />
+            <KpiTile icon="⚙️" label="Workflow runs" value={String(stats.runs)}
                  sub={stats.ciSuccess === null ? undefined : `${stats.ciSuccess}% CI success`} />
-            <Kpi label="Active days" value={String(stats.activeDays)}
+            <KpiTile icon="📅" label="Active days" value={String(stats.activeDays)}
                  sub={`longest streak ${stats.longestStreak}d`} />
-            <Kpi label="Busiest month" value={stats.busiestMonth?.label ?? '—'}
+            <KpiTile icon="📈" label="Busiest month" value={stats.busiestMonth?.label ?? '—'}
                  sub={stats.busiestMonth ? `${stats.busiestMonth.activity} runs + events` : undefined} />
-            <Kpi label="Repos created" value={String(stats.reposCreated)} />
-            <Kpi label="PRs merged" value={stats.prsMerged === null ? '…' : String(stats.prsMerged)}
+            <KpiTile icon="📦" label="Repos created" value={String(stats.reposCreated)} />
+            <KpiTile icon="🔀" label="PRs merged" value={stats.prsMerged === null ? '…' : String(stats.prsMerged)}
                  sub={stats.prsOpened === null ? 'loading PR data' : `${stats.prsOpened} opened`} />
           </section>
 
