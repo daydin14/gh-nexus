@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import AlertsToggle from '../components/AlertsToggle';
-import { cachedUsernames, clearSnapshots, THEMES } from '../lib/storage';
+import {
+  ACCENTS, CARD_STYLES, cachedUsernames, clearSnapshots, DENSITIES, THEMES,
+} from '../lib/storage';
 import { useStore } from '../stores/store';
 
 const READ_ONLY_SCOPES = [
@@ -12,7 +14,8 @@ const READ_ONLY_SCOPES = [
 
 export default function SettingsPage() {
   const {
-    settings, setTheme, setToken, setShowPrivate, tokenStatus, tokenStatusLoading,
+    settings, setTheme, setToken, setShowPrivate, setDensity, setCardStyle,
+    setAccent, tokenStatus, tokenStatusLoading,
     tokenStatusError, checkToken, notifications, notificationsLoading,
     notificationsError, loadNotifications, clearAllData,
   } = useStore();
@@ -195,7 +198,7 @@ export default function SettingsPage() {
           </label>
           <p className="text-xs text-base-content/50">
             Currently: {settings.showPrivate
-              ? 'private repos shown (token-owner view only, this browser only).'
+              ? 'private repos shown — token-owner view, this browser only.'
               : 'public view — private repos hidden everywhere.'}
           </p>
         </div>
@@ -210,6 +213,76 @@ export default function SettingsPage() {
             to see their latest deploys and failing workflows in one place.
           </p>
           <AlertsToggle />
+        </div>
+      </section>
+
+      <section className="card mt-4 bg-base-200 shadow-sm">
+        <div className="card-body gap-4 p-5">
+          <h2 className="card-title text-lg">Appearance</h2>
+          <p className="text-sm text-base-content/70">
+            Density, card style, and accent apply instantly and are
+            remembered in this browser, like the theme.
+          </p>
+          <div>
+            <h3 className="text-sm font-semibold">Density</h3>
+            <div className="mt-1 flex flex-wrap gap-2" role="group" aria-label="Density">
+              {DENSITIES.map((d) => (
+                <button
+                  key={d.id}
+                  className={`btn btn-sm ${settings.density === d.id ? 'btn-primary' : 'btn-outline'}`}
+                  aria-pressed={settings.density === d.id}
+                  onClick={() => setDensity(d.id)}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-base-content/50">
+              Compact tightens card padding, KPI tiles, and table rows.
+            </p>
+          </div>
+          <div>
+            <h3 className="text-sm font-semibold">Card style</h3>
+            <div className="mt-1 flex flex-wrap gap-2" role="group" aria-label="Card style">
+              {CARD_STYLES.map((c) => (
+                <button
+                  key={c.id}
+                  className={`btn btn-sm ${settings.cardStyle === c.id ? 'btn-primary' : 'btn-outline'}`}
+                  aria-pressed={settings.cardStyle === c.id}
+                  onClick={() => setCardStyle(c.id)}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-base-content/50">
+              Flat = border only · Elevated = soft shadow · Glass =
+              translucent blur over an accent-tinted backdrop.
+            </p>
+          </div>
+          <div>
+            <h3 className="text-sm font-semibold">Accent color</h3>
+            <div className="mt-1 flex flex-wrap gap-2" role="group" aria-label="Accent color">
+              {ACCENTS.map((a) => (
+                <button
+                  key={a.id}
+                  className={`btn btn-sm gap-2 ${settings.accent === a.id ? 'btn-primary' : 'btn-outline'}`}
+                  aria-pressed={settings.accent === a.id}
+                  onClick={() => setAccent(a.id)}
+                >
+                  <span
+                    className="inline-block h-3.5 w-3.5 rounded-full border border-base-content/25"
+                    style={{ background: a.hex }}
+                    aria-hidden="true"
+                  />
+                  {a.label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-base-content/50">
+              Recolors buttons, links, highlights, sparklines, and chart series.
+            </p>
+          </div>
         </div>
       </section>
 
