@@ -6,8 +6,17 @@ import type { HeatmapCell, LanguageSlice, WeekBucket } from '../lib/metrics';
 
 const LANG_COLORS = ['#2f81f7', '#3fb950', '#d29922', '#bc8cff', '#f778ba', '#39c5cf', '#f0883e', '#8b949e'];
 
+function ChartScroll({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="overflow-x-auto">
+      <div className="min-w-[520px]">{children}</div>
+    </div>
+  );
+}
+
 export function DeployChart({ data }: { data: WeekBucket[] }) {
   return (
+    <ChartScroll>
     <ResponsiveContainer width="100%" height={240}>
       <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
         <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
@@ -19,6 +28,7 @@ export function DeployChart({ data }: { data: WeekBucket[] }) {
         <Bar dataKey="runs" name="All workflow runs" fill="#2f81f7" radius={[4, 4, 0, 0]} />
       </BarChart>
     </ResponsiveContainer>
+    </ChartScroll>
   );
 }
 
@@ -32,8 +42,8 @@ export function LanguageDonut({ data }: { data: LanguageSlice[] }) {
             data={slices}
             dataKey="sizeKb"
             nameKey="language"
-            innerRadius={55}
-            outerRadius={85}
+            innerRadius="55%"
+            outerRadius="80%"
             paddingAngle={2}
           >
             {slices.map((s, i) => (
@@ -61,7 +71,7 @@ export function Heatmap({ cells }: { cells: HeatmapCell[] }) {
   // cells are oldest-first, length = weeks*7. Render column-major (weeks as columns).
   const weeks = cells.length / 7;
   return (
-    <div className="overflow-x-auto pb-1">
+    <div className="overflow-x-auto pb-2">
       <div
         className="grid w-max gap-[3px]"
         style={{ gridTemplateRows: 'repeat(7, 11px)', gridAutoFlow: 'column' }}
@@ -87,6 +97,7 @@ import type { WorkflowRun } from '../lib/types';
 
 export function SuccessTrendChart({ data }: { data: TrendBucket[] }) {
   return (
+    <ChartScroll>
     <ResponsiveContainer width="100%" height={240}>
       <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
         <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
@@ -100,6 +111,7 @@ export function SuccessTrendChart({ data }: { data: TrendBucket[] }) {
         <Line yAxisId="rate" type="monotone" dataKey="rate" name="Success %" stroke="#d29922" strokeWidth={2} connectNulls />
       </ComposedChart>
     </ResponsiveContainer>
+    </ChartScroll>
   );
 }
 
@@ -115,8 +127,9 @@ export function RunDurationChart({ runs }: { runs: WorkflowRun[] }) {
       workflow: r.workflowName,
       date: new Date(r.createdAt).toLocaleString(),
     }));
-  if (data.length === 0) return <p className="text-sm text-base-content/60">No completed runs with durations.</p>;
+  if (data.length === 0) return <p className="py-8 text-center text-sm text-base-content/60">No completed runs with durations yet.</p>;
   return (
+    <ChartScroll>
     <ResponsiveContainer width="100%" height={240}>
       <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
         <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
@@ -140,5 +153,6 @@ export function RunDurationChart({ runs }: { runs: WorkflowRun[] }) {
         </Bar>
       </BarChart>
     </ResponsiveContainer>
+    </ChartScroll>
   );
 }
