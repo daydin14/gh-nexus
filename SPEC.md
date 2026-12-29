@@ -5,12 +5,11 @@ metrics across their repositories, GitHub Pages sites, Actions runs, and
 deployments. No login, no backend. Optional personal access token unlocks
 private repos, traffic, and a 5,000/hr rate limit.
 
-Separate project from the Trello job-application Nexus Dashboard
-(~/workspace/nexus-dashboard/SPEC.md) — David's call, 2026-12-29.
-
-Status: Phase 1 merged + live 2026-12-29 (https://daydin14.github.io/gh-nexus/).
-Phase 2 built locally 2026-12-29 (v0.2.0): Actions board, deployments/sites
-board, repo detail pages, PR stats — awaiting branch/PR + deploy.
+Status: Phase 1 + Phase 2 merged + live 2026-12-29
+(https://daydin14.github.io/gh-nexus/). Polish pass v0.2.1 built locally
+2026-12-29: lazy chart routes (landing loads without Recharts), token-aware
+deployment statuses, loading skeletons, empty states, narrow-screen fixes —
+awaiting branch/PR + deploy.
 Decisions locked by David 2026-12-29: name **gh-nexus**, repo
 https://github.com/daydin14/gh-nexus (created by David), username-first with
 optional token field in Phase 1, **Recharts**, **PWA**, **blank lookup**
@@ -104,8 +103,8 @@ Derived metrics (pure functions, unit-tested on fixture snapshots):
 
 Same as Power Panel: React 19 + Vite + TypeScript, Tailwind v4 + DaisyUI v5,
 React Router (clean URLs + 404.html fallback shipped Phase 1 — Power Panel
-lesson), Zustand, Vitest. Charts: Recharts (same call as Trello Nexus, pending
-David's confirmation). PWA optional (decision below).
+lesson), Zustand, Vitest. Charts: Recharts, lazy-loaded with the board routes so the lookup landing
+loads without the charting library. PWA installable with auto-update.
 Repo: new GitHub repo created by David; Pages deploy via Actions.
 
 ## Phases
