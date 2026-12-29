@@ -80,6 +80,8 @@ export interface DeploymentsBundle {
   statusesComplete?: boolean;
   quota: Quota | null;
   warnings: string[];
+  /** Latest GitHub Pages build per Pages repo (Phase 3, token mode). */
+  pagesBuilds?: PagesBuild[];
 }
 
 export interface PrItem {
@@ -125,6 +127,9 @@ export interface RepoDetail {
   runs: WorkflowRun[];
   quota: Quota | null;
   warnings: string[];
+  /** Phase 3, token mode only; null when unavailable/no permission. */
+  traffic?: RepoTraffic | null;
+  pagesBuild?: PagesBuild | null;
 }
 
 export interface GhEvent {
@@ -153,4 +158,112 @@ export interface Snapshot {
   /** Repos we fetched workflow runs for (subset, to respect rate limits). */
   runRepos: string[];
   warnings: string[];
+  /** Phase 3: private repos merged in because the saved token owns this account. */
+  includesPrivate?: boolean;
+  /** Login of the saved token's owner, when a token was used. */
+  tokenOwner?: string | null;
+  /** Saved token belongs to a different user than the one looked up. */
+  tokenMismatch?: boolean;
+}
+
+/* ---------------- Phase 3: token power-ups ---------------- */
+
+export interface TrafficDay {
+  date: string; // ISO date
+  count: number;
+  uniques: number;
+}
+
+export interface TrafficSeries {
+  count: number;
+  uniques: number;
+  days: TrafficDay[];
+}
+
+export interface Referrer {
+  referrer: string;
+  count: number;
+  uniques: number;
+}
+
+export interface PopularPath {
+  path: string;
+  title: string;
+  count: number;
+  uniques: number;
+}
+
+export interface RepoTraffic {
+  repo: string;
+  views: TrafficSeries;
+  clones: TrafficSeries;
+  referrers: Referrer[];
+  paths: PopularPath[];
+  /** Set when traffic could not be loaded (e.g. no push access). */
+  error?: string;
+}
+
+export interface TrafficBundle {
+  username: string;
+  fetchedAt: string;
+  repos: RepoTraffic[];
+  quota: Quota | null;
+  warnings: string[];
+}
+
+export interface PagesBuild {
+  repo: string;
+  /** built | building | errored | null when unknown */
+  status: string | null;
+  durationSec: number | null;
+  error: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  url: string | null;
+}
+
+export interface TokenStatus {
+  owner: string;
+  avatarUrl: string;
+  htmlUrl: string;
+  /** Classic-token scopes from x-oauth-scopes; null for fine-grained tokens (not exposed). */
+  scopes: string[] | null;
+  quota: Quota | null;
+  checkedAt: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  reason: string;
+  unread: boolean;
+  updatedAt: string;
+  title: string;
+  type: string;
+  repoFullName: string;
+  url: string | null;
+}
+
+export interface NotificationsBundle {
+  owner: string;
+  fetchedAt: string;
+  unread: number;
+  items: NotificationItem[];
+  quota: Quota | null;
+  warnings: string[];
+}
+
+export interface BillingSummary {
+  available: boolean;
+  totalMinutesUsed: number | null;
+  includedMinutes: number | null;
+  totalPaidMinutesUsed: number | null;
+  breakdown: { product: string; minutes: number }[];
+  note: string;
+}
+
+export interface BillingBundle {
+  username: string;
+  fetchedAt: string;
+  summary: BillingSummary;
+  quota: Quota | null;
 }
