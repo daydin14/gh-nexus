@@ -6,15 +6,7 @@ import { filterDeployments, medianCycleTimeSec, privateRepoNames, sitesBoard } f
 import { exportDeploymentsCsv } from '../lib/storage';
 import type { Snapshot } from '../lib/types';
 import { useStore } from '../stores/store';
-
-function stateBadge(state: string | null) {
-  if (!state) return <span className="badge badge-ghost badge-sm">unknown</span>;
-  const color =
-    state === 'success' ? 'badge-success'
-    : state === 'failure' || state === 'error' ? 'badge-error'
-    : 'badge-warning';
-  return <span className={`badge badge-sm ${color}`}>{state}</span>;
-}
+import { KpiTile, StateChip } from '../components/ui';
 
 function SitesBoard({ snap, username }: { snap: Snapshot; username: string }) {
   const { deployments, deploymentsLoading, deploymentsError, loadDeploymentsFor, settings, snapshot } = useStore();
@@ -56,38 +48,24 @@ function SitesBoard({ snap, username }: { snap: Snapshot; username: string }) {
       ))}
 
       <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <div className="stat rounded-box bg-base-200 shadow-sm">
-          <div className="stat-title">Sites / environments</div>
-          <div className="stat-value text-2xl sm:text-3xl">{rows.length}</div>
-          <div className="stat-desc">{liveCount} last deployed successfully</div>
-        </div>
-        <div className="stat rounded-box bg-base-200 shadow-sm">
-          <div className="stat-title">Deployments loaded</div>
-          <div className="stat-value text-2xl sm:text-3xl">{bundle?.deployments.length ?? '…'}</div>
-          <div className="stat-desc">
-            {bundle ? `across ${bundle.reposChecked.length} repos` : 'loading…'}
-          </div>
-        </div>
-        <div className="stat rounded-box bg-base-200 shadow-sm">
-          <div className="stat-title">Median push-to-live</div>
-          <div className="stat-value text-2xl sm:text-3xl">{fmtDuration(medianCycle)}</div>
-          <div className="stat-desc">commit → deployment success</div>
-        </div>
-        <div className="stat rounded-box bg-base-200 shadow-sm">
-          <div className="stat-title">Deployments synced</div>
-          <div className="stat-value text-lg sm:text-xl">
-            {bundle ? new Date(bundle.fetchedAt).toLocaleTimeString() : '…'}
-          </div>
-          <div className="stat-desc">
-            <button
-              className="link link-hover"
-              onClick={() => void loadDeploymentsFor(username, true)}
-              disabled={deploymentsLoading}
-            >
-              {deploymentsLoading ? 'loading…' : 'refresh deployments'}
-            </button>
-          </div>
-        </div>
+        <KpiTile icon="🌐" label="Sites / environments" value={String(rows.length)}
+                 sub={`${liveCount} last deployed successfully`} />
+        <KpiTile icon="🚀" label="Deployments loaded"
+                 value={String(bundle?.deployments.length ?? '…')}
+                 sub={bundle ? `across ${bundle.reposChecked.length} repos` : 'loading…'} />
+        <KpiTile icon="⏱️" label="Median push-to-live" value={fmtDuration(medianCycle)}
+                 sub="commit → deployment success" />
+        <KpiTile icon="🔄" label="Deployments synced"
+                 value={<span className="text-lg sm:text-xl">{bundle ? new Date(bundle.fetchedAt).toLocaleTimeString() : '…'}</span>}
+                 sub={(
+                   <button
+                     className="link link-hover"
+                     onClick={() => void loadDeploymentsFor(username, true)}
+                     disabled={deploymentsLoading}
+                   >
+                     {deploymentsLoading ? 'loading…' : 'refresh deployments'}
+                   </button>
+                 )} />
       </section>
 
       {deploymentsLoading && !bundle ? (
@@ -132,23 +110,17 @@ function SitesBoard({ snap, username }: { snap: Snapshot; username: string }) {
                       </Link>
                     </td>
                     <td><span className="badge badge-outline badge-sm">{row.environment}</span></td>
-                    <td>{stateBadge(row.state)}</td>
+                    <td><StateChip state={row.state} /></td>
                     <td>
                       {(() => {
                         const build = pagesBuildByRepo.get(row.repo);
                         if (!build) return <span className="text-base-content/50">—</span>;
                         return (
-                          <span
-                            className={`badge badge-sm ${
-                              build.status === 'built' ? 'badge-success'
-                              : build.status === 'errored' ? 'badge-error'
-                              : 'badge-warning'
-                            }`}
-                            title={build.error ?? (build.durationSec !== null ? `built in ${fmtDuration(build.durationSec)}` : '')}
-                          >
-                            {build.status ?? 'unknown'}
-                            {build.durationSec !== null ? ` · ${fmtDuration(build.durationSec)}` : ''}
-                          </span>
+                          <StateChip
+                            state={build.status}
+                            durationSec={build.durationSec}
+                            title={build.error ?? (build.durationSec !== null ? `built in ${fmtDuration(build.durationSec)}` : undefined)}
+                          />
                         );
                       })()}
                     </td>
