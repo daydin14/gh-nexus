@@ -1305,3 +1305,114 @@ export function shouldPoll(gate: PollGate): boolean {
   const interval = gate.intervalMs ?? ALERT_POLL_INTERVAL_MS;
   return gate.nowMs - gate.lastCheckedMs >= interval;
 }
+
+/* ---------------- Polish 2: KPI sparklines + period deltas ---------------- */
+
+/** Successful deploys per week (oldest first) — KPI sparkline series. */
+export function deploySparkline(runs: WorkflowRun[], weeks: number, now: Date): number[] {
+  return deployFrequency(runs, weeks, now).map((b) => b.deploys);
+}
+
+/** Weekly CI success % (oldest first); null weeks had no decided runs. */
+export function ciRateSparkline(runs: WorkflowRun[], weeks: number, now: Date): (number | null)[] {
+  return successTrend(runs, weeks, now).map((b) => b.rate);
+}
+
+/** Count of ISO dates per week for the last `weeks` weeks (oldest first). */
+export function weeklyCounts(isoDates: (string | null)[], weeks: number, now: Date): number[] {
+  const counts = new Array<number>(weeks).fill(0);
+  const monday = startOfWeek(now);
+  const firstStart = monday.getTime() - (weeks - 1) * 7 * DAY;
+  for (const iso of isoDates) {
+    if (!iso) continue;
+    const t = Date.parse(iso);
+    if (Number.isNaN(t) || t < firstStart) continue;
+    const idx = Math.floor((t - firstStart) / (7 * DAY));
+    if (idx >= 0 && idx < weeks) counts[idx] += 1;
+  }
+  return counts;
+}
+
+export interface PeriodDelta {
+  current: number;
+  previous: number;
+  /** current - previous. */
+  delta: number;
+  /** Percent change vs previous; null when previous is 0 (no baseline). */
+  pct: number | null;
+  direction: 'up' | 'down' | 'flat';
+}
+
+export function periodDelta(current: number, previous: number): PeriodDelta {
+  const delta = current - previous;
+  return {
+    current,
+    previous,
+    delta,
+    pct: previous === 0 ? null : Math.round((delta / previous) * 100),
+    direction: delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat',
+  };
+}
+
+/** Deploys in the last `days` vs the `days` before that. */
+export function deploysDelta(runs: WorkflowRun[], days: number, now: Date): PeriodDelta {
+  const current = deploysInLastDays(runs, days, now);
+  // Previous window is (now-2*days, now-days] — deploysInLastDays has no
+  // upper bound, so count it explicitly.
+  const prevEnd = now.getTime() - days * DAY;
+  const previous = successfulDeploys(runs).filter((r) => {
+    const t = Date.parse(r.createdAt);
+    return t > prevEnd - days * DAY && t <= prevEnd;
+  }).length;
+  return periodDelta(current, previous);
+}
+
+/**
+ * CI success % in the last `days` vs the `days` before that, in percentage
+ * points. Null when either window has no decided runs (no honest delta).
+ */
+export function ciRateDelta(
+  runs: WorkflowRun[], days: number, now: Date,
+): { current: number; previous: number; deltaPp: number } | null {
+  const inWindow = (endMs: number) =>
+    runs.filter((r) => {
+      const t = Date.parse(r.createdAt);
+      return t > endMs - days * DAY && t <= endMs;
+    });
+  const current = ciSuccessRate(inWindow(now.getTime()));
+  const previous = ciSuccessRate(inWindow(now.getTime() - days * DAY));
+  if (current === null || previous === null) return null;
+  return { current, previous, deltaPp: current - previous };
+}
+
+/**
+ * SVG polyline point strings for a sparkline. Null values break the line
+ * into segments (a gap is honest; interpolating would invent data).
+ * Returns [] when fewer than two non-null points exist.
+ */
+export function sparklineSegments(
+  values: (number | null)[],
+  width = 72,
+  height = 24,
+  pad = 2,
+): string[] {
+  const nums = values.filter((v): v is number => v !== null);
+  if (nums.length < 2 || values.length < 2) return [];
+  const min = Math.min(...nums);
+  const max = Math.max(...nums);
+  const span = max - min || 1;
+  const x = (i: number) => pad + (i / (values.length - 1)) * (width - pad * 2);
+  const y = (v: number) => height - pad - ((v - min) / span) * (height - pad * 2);
+  const segments: string[] = [];
+  let current: string[] = [];
+  values.forEach((v, i) => {
+    if (v === null) {
+      if (current.length > 1) segments.push(current.join(' '));
+      current = [];
+    } else {
+      current.push(`${Math.round(x(i) * 10) / 10},${Math.round(y(v) * 10) / 10}`);
+    }
+  });
+  if (current.length > 1) segments.push(current.join(' '));
+  return segments;
+}
