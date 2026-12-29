@@ -30,6 +30,12 @@ on the root URL).
 - **Pull request stats**: authored/merged/open, merge rate, median
   time-to-merge, open-source contributions in other people's repos
   (search API, cached 1 hour)
+- Fast first load: chart-heavy boards are lazy-loaded routes, so the lookup
+  page opens without the charting library; loading skeletons and friendly
+  empty states throughout; tables and charts scroll inside their cards on
+  narrow screens
+- With a token saved, deployment status is fetched for every deployment in
+  the timeline; without one, only the latest per environment (rate budget)
 
 ## How the data works
 
