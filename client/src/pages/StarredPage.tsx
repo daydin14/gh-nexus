@@ -7,16 +7,7 @@ import { aggregateStarred } from '../lib/metrics';
 import { exportStarredCsv } from '../lib/storage';
 import type { Snapshot, StarredItem } from '../lib/types';
 import { useStore } from '../stores/store';
-
-function Kpi({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return (
-    <div className="stat rounded-box bg-base-200 shadow-sm">
-      <div className="stat-title">{label}</div>
-      <div className="stat-value text-2xl sm:text-3xl">{value}</div>
-      {sub && <div className="stat-desc">{sub}</div>}
-    </div>
-  );
-}
+import { KpiTile } from '../components/ui';
 
 function StarredRow({ item }: { item: StarredItem }) {
   const { repo, starredAt } = item;
@@ -97,12 +88,12 @@ function StarredBoard({ snap, username }: { snap: Snapshot; username: string }) 
       ) : (
         <>
           <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Kpi label="Starred repos" value={`${agg.total}${bundle.hasMore ? '+' : ''}`}
+            <KpiTile icon="⭐" label="Starred repos" value={`${agg.total}${bundle.hasMore ? '+' : ''}`}
                  sub={bundle.hasMore ? 'most recent 300 loaded' : 'all loaded'} />
-            <Kpi label="Languages" value={String(agg.languages.length)} sub="across starred repos" />
-            <Kpi label="Top language" value={agg.languages[0]?.language ?? '—'}
+            <KpiTile icon="🔤" label="Languages" value={String(agg.languages.length)} sub="across starred repos" />
+            <KpiTile icon="🏆" label="Top language" value={agg.languages[0]?.language ?? '—'}
                  sub={agg.languages[0] ? `${agg.languages[0].repos} starred repos` : undefined} />
-            <Kpi label="Stars on starred" value={agg.totalStarsOnStarred.toLocaleString()}
+            <KpiTile icon="✨" label="Stars on starred" value={agg.totalStarsOnStarred.toLocaleString()}
                  sub="combined star count" />
           </section>
 
