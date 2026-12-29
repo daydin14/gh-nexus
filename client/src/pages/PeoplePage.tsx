@@ -5,16 +5,7 @@ import { EmptyState, KpiSkeletonRow, TableSkeleton } from '../components/placeho
 import { splitPeople } from '../lib/metrics';
 import type { Person, Snapshot } from '../lib/types';
 import { useStore } from '../stores/store';
-
-function Kpi({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return (
-    <div className="stat rounded-box bg-base-200 shadow-sm">
-      <div className="stat-title">{label}</div>
-      <div className="stat-value text-2xl sm:text-3xl">{value}</div>
-      {sub && <div className="stat-desc">{sub}</div>}
-    </div>
-  );
-}
+import { KpiTile } from '../components/ui';
 
 function PersonGrid({ people, emptyText }: { people: Person[]; emptyText: string }) {
   if (people.length === 0) {
@@ -114,17 +105,17 @@ function PeopleBoard({ snap, username }: { snap: Snapshot; username: string }) {
       ) : (
         <>
           <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Kpi label="Followers" value={String(snap.profile.followers)}
+            <KpiTile icon="👥" label="Followers" value={String(snap.profile.followers)}
                  sub={bundle.followers.length < snap.profile.followers
                    ? `${bundle.followers.length} loaded`
                    : 'all loaded'} />
-            <Kpi label="Following" value={String(snap.profile.following)}
+            <KpiTile icon="➡️" label="Following" value={String(snap.profile.following)}
                  sub={bundle.following.length < snap.profile.following
                    ? `${bundle.following.length} loaded`
                    : 'all loaded'} />
-            <Kpi label="Mutuals" value={String(split.mutuals.length)}
+            <KpiTile icon="🤝" label="Mutuals" value={String(split.mutuals.length)}
                  sub="follow each other (loaded lists)" />
-            <Kpi label="One-way" value={String(split.followersOnly.length + split.followingOnly.length)}
+            <KpiTile icon="↩️" label="One-way" value={String(split.followersOnly.length + split.followingOnly.length)}
                  sub={`${split.followersOnly.length} not followed back · ${split.followingOnly.length} not following back`} />
           </section>
 
