@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import UserShell, { fmtAgo } from '../components/UserShell';
 import { EmptyState, KpiSkeletonRow, TableSkeleton } from '../components/placeholders';
-import { aggregatePrStats } from '../lib/metrics';
+import { aggregatePrStats, filterPrItems, privateRepoNames } from '../lib/metrics';
 import { exportPrsCsv } from '../lib/storage';
 import type { Snapshot } from '../lib/types';
 import { useStore } from '../stores/store';
@@ -24,14 +24,17 @@ function fmtHours(h: number | null): string {
 }
 
 function PrBoard({ snap, username }: { snap: Snapshot; username: string }) {
-  const { prBundle, prLoading, prError, loadPrsFor } = useStore();
+  const { prBundle, prLoading, prError, loadPrsFor, settings, snapshot } = useStore();
 
   useEffect(() => {
     void loadPrsFor(username);
   }, [username, loadPrsFor]);
 
-  const bundle =
+  const rawBundle =
     prBundle && prBundle.username.toLowerCase() === username.toLowerCase() ? prBundle : null;
+  const bundle = rawBundle && !settings.showPrivate && snapshot
+    ? { ...rawBundle, items: filterPrItems(rawBundle.items, privateRepoNames(snapshot)) }
+    : rawBundle;
   const stats = useMemo(
     () => (bundle ? aggregatePrStats(bundle.items, username) : null),
     [bundle, username],
@@ -42,7 +45,6 @@ function PrBoard({ snap, username }: { snap: Snapshot; username: string }) {
     ) ?? [],
     [bundle, username],
   );
-  void snap;
 
   return (
     <>
