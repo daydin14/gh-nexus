@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import { Link, NavLink, useParams } from 'react-router-dom';
+import { BoardSkeleton } from './placeholders';
 import type { Snapshot } from '../lib/types';
 import { useStore } from '../stores/store';
 
@@ -8,7 +9,7 @@ export function UserTabs({ username }: { username: string }) {
   const tab = ({ isActive }: { isActive: boolean }) =>
     `tab ${isActive ? 'tab-active font-semibold' : ''}`;
   return (
-    <div role="tablist" className="tabs tabs-bordered mt-4 overflow-x-auto">
+    <div role="tablist" className="tabs tabs-bordered mt-4 flex-nowrap overflow-x-auto whitespace-nowrap">
       <NavLink end to={`/u/${username}`} className={tab}>Overview</NavLink>
       <NavLink to={`/u/${username}/actions`} className={tab}>Actions</NavLink>
       <NavLink to={`/u/${username}/sites`} className={tab}>Deployments &amp; sites</NavLink>
@@ -54,12 +55,7 @@ export default function UserShell({
     );
   }
   if (!snap) {
-    return (
-      <main className="mx-auto max-w-2xl px-4 py-16 text-center">
-        <span className="loading loading-spinner loading-lg" />
-        <p className="mt-4 text-base-content/70">Syncing {username} from GitHub…</p>
-      </main>
-    );
+    return <BoardSkeleton label={`Syncing ${username} from GitHub`} />;
   }
 
   return (
@@ -71,7 +67,7 @@ export default function UserShell({
       <header className="flex flex-wrap items-center gap-4">
         <img src={snap.profile.avatarUrl} alt="" className="h-12 w-12 rounded-full" />
         <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-bold">
+          <h1 className="break-words text-xl font-bold">
             {snap.profile.name ?? snap.profile.login}{' '}
             <span className="text-sm font-normal text-base-content/60">@{snap.profile.login}</span>
           </h1>
