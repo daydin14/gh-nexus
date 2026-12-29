@@ -76,6 +76,8 @@ export interface DeploymentsBundle {
   deployments: Deployment[];
   /** Repos whose deployments were fetched. */
   reposChecked: string[];
+  /** True when every deployment's status was fetched (token mode); false = latest-per-environment only. */
+  statusesComplete?: boolean;
   quota: Quota | null;
   warnings: string[];
 }
@@ -118,6 +120,8 @@ export interface RepoDetail {
   languages: Record<string, number>;
   contributors: Contributor[];
   deployments: Deployment[];
+  /** True when every deployment's status was fetched (token mode). */
+  statusesComplete?: boolean;
   runs: WorkflowRun[];
   quota: Quota | null;
   warnings: string[];
