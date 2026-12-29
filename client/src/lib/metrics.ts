@@ -1,4 +1,4 @@
-import type { GhEvent, Repo, Snapshot, WorkflowRun } from './types';
+import type { Deployment, GhEvent, PrItem, Repo, Snapshot, WorkflowRun } from './types';
 
 /**
  * Pure metric functions over a Snapshot. Every formula here is shown in the
@@ -210,4 +210,257 @@ export function activityHeatmap(events: GhEvent[], weeks: number, now: Date): He
 
 export function totalStars(repos: Repo[]): number {
   return repos.reduce((sum, r) => sum + r.stars, 0);
+}
+
+/* ---------------- Phase 2: Actions board ---------------- */
+
+export interface WorkflowStat {
+  repo: string;
+  workflowName: string;
+  runs: number;
+  decided: number;
+  successes: number;
+  failures: number;
+  /** Success % over decided runs, null if none decided. */
+  successRate: number | null;
+  medianDurationSec: number | null;
+  p95DurationSec: number | null;
+  latestConclusion: string | null;
+  latestRunAt: string | null;
+  latestRunUrl: string | null;
+  /** Outcome flips between consecutive decided runs (oldest→newest). */
+  flips: number;
+  /** Flaky = both outcomes seen, >=4 decided runs, >=3 flips. */
+  flaky: boolean;
+}
+
+function percentile(sorted: number[], p: number): number | null {
+  if (sorted.length === 0) return null;
+  const idx = Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1);
+  return sorted[Math.max(0, idx)];
+}
+
+/** Per-workflow aggregates across all repos, most runs first. */
+export function workflowStats(runs: WorkflowRun[]): WorkflowStat[] {
+  const groups = new Map<string, WorkflowRun[]>();
+  for (const run of runs) {
+    const key = `${run.repo}\n${run.workflowName}`;
+    const list = groups.get(key) ?? [];
+    list.push(run);
+    groups.set(key, list);
+  }
+  const stats: WorkflowStat[] = [];
+  for (const list of groups.values()) {
+    const sorted = [...list].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    const decided = sorted.filter((r) => r.conclusion === 'success' || r.conclusion === 'failure');
+    const successes = decided.filter((r) => r.conclusion === 'success').length;
+    const failures = decided.length - successes;
+    let flips = 0;
+    for (let i = 1; i < decided.length; i++) {
+      if (decided[i].conclusion !== decided[i - 1].conclusion) flips += 1;
+    }
+    const durations = sorted
+      .map((r) => r.durationSec)
+      .filter((d): d is number => d !== null && d >= 0)
+      .sort((a, b) => a - b);
+    const latest = sorted[sorted.length - 1];
+    stats.push({
+      repo: latest.repo,
+      workflowName: latest.workflowName,
+      runs: sorted.length,
+      decided: decided.length,
+      successes,
+      failures,
+      successRate: decided.length ? Math.round((successes / decided.length) * 100) : null,
+      medianDurationSec: medianDurationSec(sorted),
+      p95DurationSec: percentile(durations, 95),
+      latestConclusion: latest.conclusion ?? latest.status,
+      latestRunAt: latest.createdAt,
+      latestRunUrl: latest.htmlUrl,
+      flips,
+      flaky: successes > 0 && failures > 0 && decided.length >= 4 && flips >= 3,
+    });
+  }
+  return stats.sort((a, b) => b.runs - a.runs || a.repo.localeCompare(b.repo));
+}
+
+/** Workflows whose latest decided run failed. */
+export function currentlyFailing(stats: WorkflowStat[]): WorkflowStat[] {
+  return stats.filter((s) => s.latestConclusion === 'failure');
+}
+
+export interface TrendBucket {
+  weekStart: string;
+  label: string;
+  successes: number;
+  failures: number;
+  /** Success % that week, null if no decided runs. */
+  rate: number | null;
+}
+
+/** Weekly CI success-rate trend for the last `weeks` weeks (oldest first). */
+export function successTrend(runs: WorkflowRun[], weeks: number, now: Date): TrendBucket[] {
+  const buckets: TrendBucket[] = [];
+  const monday = startOfWeek(now);
+  for (let i = weeks - 1; i >= 0; i--) {
+    const start = new Date(monday.getTime() - i * 7 * DAY);
+    buckets.push({
+      weekStart: start.toISOString().slice(0, 10),
+      label: start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+      successes: 0,
+      failures: 0,
+      rate: null,
+    });
+  }
+  const firstStart = Date.parse(buckets[0].weekStart);
+  for (const run of runs) {
+    if (run.conclusion !== 'success' && run.conclusion !== 'failure') continue;
+    const t = Date.parse(run.createdAt);
+    if (t < firstStart) continue;
+    const idx = Math.floor((t - firstStart) / (7 * DAY));
+    if (idx < 0 || idx >= buckets.length) continue;
+    if (run.conclusion === 'success') buckets[idx].successes += 1;
+    else buckets[idx].failures += 1;
+  }
+  for (const b of buckets) {
+    const decided = b.successes + b.failures;
+    b.rate = decided ? Math.round((b.successes / decided) * 100) : null;
+  }
+  return buckets;
+}
+
+/* ---------------- Phase 2: Deployments / sites ---------------- */
+
+
+/**
+ * Push-to-live cycle time (seconds) for one successful deployment:
+ * head-commit time of the matching deploy run → deployment success time.
+ * Falls back to run start when the commit time is unknown. Null when no
+ * matching run can be identified.
+ */
+export function cycleTimeSec(deployment: Deployment, runs: WorkflowRun[]): number | null {
+  if (deployment.state !== 'success') return null;
+  const liveAt = Date.parse(deployment.stateAt ?? deployment.createdAt);
+  const candidates = runs.filter(
+    (r) => r.repo === deployment.repo && isDeployRun(r) && Date.parse(r.createdAt) <= liveAt,
+  );
+  if (candidates.length === 0) return null;
+  // Prefer exact SHA match; otherwise the deploy run that started closest
+  // before the deployment went live.
+  const bySha = deployment.sha
+    ? candidates.find((r) => r.headSha && r.headSha === deployment.sha)
+    : undefined;
+  const run = bySha ?? candidates.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+  const startAt = Date.parse(run.headCommitAt ?? run.createdAt);
+  const sec = Math.round((liveAt - startAt) / 1000);
+  return sec >= 0 ? sec : null;
+}
+
+export function medianCycleTimeSec(deployments: Deployment[], runs: WorkflowRun[]): number | null {
+  const values = deployments
+    .map((d) => cycleTimeSec(d, runs))
+    .filter((v): v is number => v !== null)
+    .sort((a, b) => a - b);
+  if (values.length === 0) return null;
+  const mid = Math.floor(values.length / 2);
+  return values.length % 2 ? values[mid] : Math.round((values[mid - 1] + values[mid]) / 2);
+}
+
+export interface SiteRow {
+  repo: string;
+  environment: string;
+  liveUrl: string | null;
+  lastDeployAt: string | null;
+  state: string | null;
+  cycleTimeSec: number | null;
+  repoUrl: string;
+}
+
+/**
+ * One row per repo+environment with deployments, plus Pages repos that have
+ * a live site but no deployment records. Newest deploy first.
+ */
+export function sitesBoard(repos: Repo[], deployments: Deployment[], runs: WorkflowRun[]): SiteRow[] {
+  const rows: SiteRow[] = [];
+  const byKey = new Map<string, Deployment>();
+  for (const d of deployments) {
+    const key = `${d.repo}\n${d.environment}`;
+    const existing = byKey.get(key);
+    if (!existing || Date.parse(d.createdAt) > Date.parse(existing.createdAt)) byKey.set(key, d);
+  }
+  const reposWithDeployments = new Set<string>();
+  for (const d of byKey.values()) {
+    reposWithDeployments.add(d.repo);
+    const repo = repos.find((r) => r.name === d.repo);
+    rows.push({
+      repo: d.repo,
+      environment: d.environment,
+      liveUrl: d.environmentUrl ?? repo?.homepage ??
+        (repo?.hasPages ? `https://${repo.fullName.split('/')[0]}.github.io/${repo.name}/` : null),
+      lastDeployAt: d.stateAt ?? d.createdAt,
+      state: d.state,
+      cycleTimeSec: cycleTimeSec(d, runs),
+      repoUrl: repo?.htmlUrl ?? `https://github.com/${d.repo}`,
+    });
+  }
+  for (const repo of repos) {
+    if (repo.archived || reposWithDeployments.has(repo.name)) continue;
+    if (!repo.hasPages && !repo.homepage) continue;
+    rows.push({
+      repo: repo.name,
+      environment: repo.hasPages ? 'github-pages' : 'homepage',
+      liveUrl: repo.homepage ?? `https://${repo.fullName.split('/')[0]}.github.io/${repo.name}/`,
+      lastDeployAt: null,
+      state: null,
+      cycleTimeSec: null,
+      repoUrl: repo.htmlUrl,
+    });
+  }
+  return rows.sort((a, b) => Date.parse(b.lastDeployAt ?? '1970') - Date.parse(a.lastDeployAt ?? '1970'));
+}
+
+/* ---------------- Phase 2: PR stats ---------------- */
+
+export interface PrStats {
+  total: number;
+  merged: number;
+  open: number;
+  closedUnmerged: number;
+  /** Merged / (merged + closed-unmerged), %; null if none decided. */
+  mergeRate: number | null;
+  medianTimeToMergeHours: number | null;
+  /** PRs targeting repos owned by someone else. */
+  oss: number;
+  ossMerged: number;
+  ownRepo: number;
+}
+
+export function aggregatePrStats(items: PrItem[], username: string): PrStats {
+  const mergedItems = items.filter((p) => p.mergedAt !== null);
+  const open = items.filter((p) => p.state === 'open').length;
+  const closedUnmerged = items.filter((p) => p.state === 'closed' && p.mergedAt === null).length;
+  const decided = mergedItems.length + closedUnmerged;
+  const mergeHours = mergedItems
+    .map((p) => (Date.parse(p.mergedAt as string) - Date.parse(p.createdAt)) / 3_600_000)
+    .filter((h) => h >= 0)
+    .sort((a, b) => a - b);
+  let medianMerge: number | null = null;
+  if (mergeHours.length) {
+    const mid = Math.floor(mergeHours.length / 2);
+    medianMerge = Math.round(
+      (mergeHours.length % 2 ? mergeHours[mid] : (mergeHours[mid - 1] + mergeHours[mid]) / 2) * 10,
+    ) / 10;
+  }
+  const isOss = (p: PrItem) => p.repoFullName.split('/')[0].toLowerCase() !== username.toLowerCase();
+  return {
+    total: items.length,
+    merged: mergedItems.length,
+    open,
+    closedUnmerged,
+    mergeRate: decided ? Math.round((mergedItems.length / decided) * 100) : null,
+    medianTimeToMergeHours: medianMerge,
+    oss: items.filter(isOss).length,
+    ossMerged: mergedItems.filter(isOss).length,
+    ownRepo: items.filter((p) => !isOss(p)).length,
+  };
 }

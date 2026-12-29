@@ -8,7 +8,9 @@ private repos, traffic, and a 5,000/hr rate limit.
 Separate project from the Trello job-application Nexus Dashboard
 (~/workspace/nexus-dashboard/SPEC.md) — David's call, 2026-12-29.
 
-Status: Phase 1 built locally 2026-12-29 (v0.1.0), awaiting branch/PR + deploy.
+Status: Phase 1 merged + live 2026-12-29 (https://daydin14.github.io/gh-nexus/).
+Phase 2 built locally 2026-12-29 (v0.2.0): Actions board, deployments/sites
+board, repo detail pages, PR stats — awaiting branch/PR + deploy.
 Decisions locked by David 2026-12-29: name **gh-nexus**, repo
 https://github.com/daydin14/gh-nexus (created by David), username-first with
 optional token field in Phase 1, **Recharts**, **PWA**, **blank lookup**

@@ -49,6 +49,78 @@ export interface WorkflowRun {
   updatedAt: string;
   durationSec: number | null;
   htmlUrl: string;
+  /** Head commit SHA / timestamp when the API provides them (Phase 2+). */
+  headSha?: string | null;
+  headCommitAt?: string | null;
+}
+
+export interface Deployment {
+  id: number;
+  repo: string;
+  environment: string;
+  ref: string;
+  sha: string;
+  createdAt: string;
+  /** Latest deployment status state: success | failure | error | in_progress | queued | pending | inactive | null (unknown). */
+  state: string | null;
+  /** When the latest status was recorded (deployment "live" time on success). */
+  stateAt: string | null;
+  /** Live URL from the latest status, when present. */
+  environmentUrl: string | null;
+  htmlUrl: string | null;
+}
+
+export interface DeploymentsBundle {
+  username: string;
+  fetchedAt: string;
+  deployments: Deployment[];
+  /** Repos whose deployments were fetched. */
+  reposChecked: string[];
+  quota: Quota | null;
+  warnings: string[];
+}
+
+export interface PrItem {
+  id: number;
+  number: number;
+  title: string;
+  /** owner/repo the PR targets. */
+  repoFullName: string;
+  state: 'open' | 'closed';
+  createdAt: string;
+  closedAt: string | null;
+  mergedAt: string | null;
+  htmlUrl: string;
+}
+
+export interface PrBundle {
+  username: string;
+  fetchedAt: string;
+  /** Total authored PRs per search API (may exceed items.length). */
+  totalCount: number;
+  items: PrItem[];
+  quota: Quota | null;
+  warnings: string[];
+}
+
+export interface Contributor {
+  login: string;
+  avatarUrl: string;
+  contributions: number;
+  htmlUrl: string;
+}
+
+export interface RepoDetail {
+  username: string;
+  repo: string;
+  fetchedAt: string;
+  /** Language -> bytes of code. */
+  languages: Record<string, number>;
+  contributors: Contributor[];
+  deployments: Deployment[];
+  runs: WorkflowRun[];
+  quota: Quota | null;
+  warnings: string[];
 }
 
 export interface GhEvent {

@@ -1,5 +1,9 @@
 import { Link, NavLink, Route, Routes, useSearchParams } from 'react-router-dom';
+import ActionsPage from './pages/ActionsPage';
 import DashboardPage from './pages/DashboardPage';
+import PrsPage from './pages/PrsPage';
+import RepoPage from './pages/RepoPage';
+import SitesPage from './pages/SitesPage';
 import LookupPage from './pages/LookupPage';
 import SettingsPage from './pages/SettingsPage';
 import { useStore } from './stores/store';
@@ -42,13 +46,17 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/u/:username" element={<DashboardPage />} />
+          <Route path="/u/:username/actions" element={<ActionsPage />} />
+          <Route path="/u/:username/sites" element={<SitesPage />} />
+          <Route path="/u/:username/prs" element={<PrsPage />} />
+          <Route path="/u/:username/r/:repo" element={<RepoPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<LookupPage />} />
         </Routes>
       </div>
 
       <footer className="border-t border-base-300 py-4 text-center text-xs text-base-content/50">
-        gh-nexus v0.1.0 · public GitHub data, cached in your browser · no backend, no tracking
+        gh-nexus v0.2.0 · public GitHub data, cached in your browser · no backend, no tracking
       </footer>
     </div>
   );

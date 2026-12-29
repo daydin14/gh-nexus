@@ -1,16 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import {
   activityHeatmap,
+  aggregatePrStats,
   ciSuccessRate,
+  currentlyFailing,
+  cycleTimeSec,
   deployFrequency,
   deploysInLastDays,
   healthScore,
   languageBreakdown,
+  medianCycleTimeSec,
   medianDurationSec,
   needsAttention,
   shippingStreak,
+  sitesBoard,
+  successTrend,
+  workflowStats,
 } from './metrics';
-import type { GhEvent, Repo, Snapshot, WorkflowRun } from './types';
+import type { Deployment, GhEvent, PrItem, Repo, Snapshot, WorkflowRun } from './types';
 
 const NOW = new Date('2026-12-29T12:00:00Z'); // a Tuesday
 
@@ -141,5 +148,135 @@ describe('activityHeatmap', () => {
     expect(cells).toHaveLength(28);
     expect(cells[cells.length - 1]).toEqual({ date: '2026-12-29', count: 2 });
     expect(cells[cells.length - 2].count).toBe(1);
+  });
+});
+
+describe('workflowStats / flaky / currentlyFailing', () => {
+  const seq = (repoName: string, workflow: string, conclusions: string[]) =>
+    conclusions.map((c, i) => run({
+      id: i + 1, repo: repoName, workflowName: workflow, conclusion: c,
+      createdAt: `2026-12-${String(20 + i).padStart(2, '0')}T10:00:00Z`,
+      durationSec: 60 * (i + 1),
+    }));
+  const runs = [
+    ...seq('alpha', 'CI', ['success', 'failure', 'success', 'failure', 'success']), // 4 flips, flaky
+    ...seq('beta', 'CI', ['success', 'success', 'failure']), // latest failing, not flaky
+    ...seq('beta', 'Deploy', ['success', 'success']),
+  ];
+  const stats = workflowStats(runs);
+
+  it('aggregates per repo+workflow with rates and durations', () => {
+    const alpha = stats.find((s) => s.repo === 'alpha');
+    expect(alpha?.runs).toBe(5);
+    expect(alpha?.successRate).toBe(60);
+    expect(alpha?.medianDurationSec).toBe(180);
+    expect(alpha?.p95DurationSec).toBe(300);
+    expect(alpha?.latestConclusion).toBe('success');
+  });
+  it('flags flaky only with both outcomes, 4+ decided, 3+ flips', () => {
+    expect(stats.find((s) => s.repo === 'alpha')?.flaky).toBe(true);
+    expect(stats.find((s) => s.repo === 'alpha')?.flips).toBe(4);
+    expect(stats.filter((s) => s.flaky)).toHaveLength(1);
+  });
+  it('currentlyFailing returns workflows whose latest run failed', () => {
+    const failing = currentlyFailing(stats);
+    expect(failing).toHaveLength(1);
+    expect(failing[0].repo).toBe('beta');
+    expect(failing[0].workflowName).toBe('CI');
+  });
+});
+
+describe('successTrend', () => {
+  it('buckets decided runs by week with rates', () => {
+    const runs = [
+      run({ conclusion: 'success', createdAt: '2026-12-29T09:00:00Z' }),
+      run({ conclusion: 'failure', createdAt: '2026-12-28T09:00:00Z' }),
+      run({ conclusion: 'cancelled', createdAt: '2026-12-28T10:00:00Z' }), // excluded
+      run({ conclusion: 'success', createdAt: '2026-12-21T09:00:00Z' }),
+    ];
+    const trend = successTrend(runs, 2, NOW);
+    expect(trend).toHaveLength(2);
+    expect(trend[1]).toMatchObject({ successes: 1, failures: 1, rate: 50 });
+    expect(trend[0]).toMatchObject({ successes: 1, failures: 0, rate: 100 });
+  });
+});
+
+function deployment(partial: Partial<Deployment>): Deployment {
+  return {
+    id: 1, repo: 'demo', environment: 'github-pages', ref: 'master', sha: 'abc123',
+    createdAt: '2026-12-29T10:05:00Z', state: 'success', stateAt: '2026-12-29T10:06:00Z',
+    environmentUrl: 'https://u.github.io/demo/', htmlUrl: null, ...partial,
+  };
+}
+
+describe('cycleTimeSec / medianCycleTimeSec', () => {
+  const runs = [
+    run({
+      workflowName: 'Deploy to GitHub Pages', headSha: 'abc123',
+      headCommitAt: '2026-12-29T10:00:00Z', createdAt: '2026-12-29T10:01:00Z',
+    }),
+    run({
+      workflowName: 'Deploy', repo: 'other', headSha: 'zzz',
+      headCommitAt: '2026-12-29T09:00:00Z', createdAt: '2026-12-29T09:01:00Z',
+    }),
+  ];
+  it('measures head-commit to deployment-success for SHA match', () => {
+    expect(cycleTimeSec(deployment({}), runs)).toBe(360);
+  });
+  it('returns null for non-success or unmatched deployments', () => {
+    expect(cycleTimeSec(deployment({ state: 'failure' }), runs)).toBeNull();
+    expect(cycleTimeSec(deployment({ repo: 'nope' }), runs)).toBeNull();
+  });
+  it('median across deployments ignores nulls', () => {
+    const deps = [
+      deployment({}),
+      deployment({ id: 2, repo: 'other', sha: 'zzz', stateAt: '2026-12-29T09:10:00Z', createdAt: '2026-12-29T09:09:00Z' }),
+      deployment({ id: 3, state: 'failure' }),
+    ];
+    // 360s and 600s -> median 480
+    expect(medianCycleTimeSec(deps, runs)).toBe(480);
+  });
+});
+
+describe('sitesBoard', () => {
+  it('latest deployment per env plus Pages repos without records', () => {
+    const repos = [
+      repo({ name: 'demo', fullName: 'u/demo', hasPages: true }),
+      repo({ name: 'plain', fullName: 'u/plain', hasPages: true }),
+      repo({ name: 'hidden', fullName: 'u/hidden' }),
+    ];
+    const deps = [
+      deployment({ id: 1, createdAt: '2026-12-20T10:00:00Z', stateAt: '2026-12-20T10:01:00Z' }),
+      deployment({ id: 2 }),
+    ];
+    const rows = sitesBoard(repos, deps, []);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ repo: 'demo', state: 'success', liveUrl: 'https://u.github.io/demo/' });
+    expect(rows[1]).toMatchObject({ repo: 'plain', state: null, liveUrl: 'https://u.github.io/plain/' });
+  });
+});
+
+describe('aggregatePrStats', () => {
+  const pr = (partial: Partial<PrItem>): PrItem => ({
+    id: 1, number: 1, title: 'x', repoFullName: 'u/demo', state: 'closed',
+    createdAt: '2026-12-01T00:00:00Z', closedAt: '2026-12-03T00:00:00Z',
+    mergedAt: '2026-12-03T00:00:00Z', htmlUrl: 'https://github.com/u/demo/pull/1', ...partial,
+  });
+  const items = [
+    pr({ id: 1 }), // merged in 48h, own repo
+    pr({ id: 2, createdAt: '2026-12-01T00:00:00Z', mergedAt: '2026-12-02T00:00:00Z', closedAt: '2026-12-02T00:00:00Z' }), // 24h
+    pr({ id: 3, mergedAt: null }), // closed unmerged
+    pr({ id: 4, state: 'open', mergedAt: null, closedAt: null }),
+    pr({ id: 5, repoFullName: 'other/project', mergedAt: '2026-12-04T00:00:00Z', closedAt: '2026-12-04T00:00:00Z' }), // OSS merged 72h
+  ];
+  it('computes merge rate, median time-to-merge, OSS split', () => {
+    const stats = aggregatePrStats(items, 'u');
+    expect(stats).toMatchObject({
+      total: 5, merged: 3, open: 1, closedUnmerged: 1,
+      mergeRate: 75, medianTimeToMergeHours: 48, oss: 1, ossMerged: 1, ownRepo: 4,
+    });
+  });
+  it('handles empty input', () => {
+    expect(aggregatePrStats([], 'u')).toMatchObject({ total: 0, mergeRate: null, medianTimeToMergeHours: null });
   });
 });

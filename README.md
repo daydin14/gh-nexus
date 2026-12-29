@@ -7,7 +7,7 @@ no backend, $0 to run.
 Shareable deep links: `/gh-nexus/u/<username>` (also `?user=<username>`
 on the root URL).
 
-## What it shows (Phase 1)
+## What it shows
 
 - Profile header + KPI tiles: repositories, total stars, deploys/30d,
   CI success %, shipping streak, followers
@@ -19,13 +19,26 @@ on the root URL).
 - Snapshot caching in localStorage with API-quota display, graceful
   stale-data banner on rate limits, JSON/CSV export
 - Installable PWA with auto-update; dark/light + theme chooser
+- **Actions board**: currently failing workflows, 12-week success-rate trend,
+  slowest workflows, flaky detection (both outcomes, 4+ decided runs, 3+
+  outcome flips), per-workflow table
+- **Deployments & sites board**: every Pages site / environment with latest
+  deployment status, live URL, last deploy, and median push-to-live cycle
+  time (head-commit → deployment success)
+- **Repo detail pages**: run-history duration/outcome chart, language
+  breakdown by bytes, top contributors, deployments timeline
+- **Pull request stats**: authored/merged/open, merge rate, median
+  time-to-merge, open-source contributions in other people's repos
+  (search API, cached 1 hour)
 
 ## How the data works
 
 Everything comes from the public GitHub REST API, called directly from the
 browser. Unauthenticated limit: **60 requests/hour per IP** — a full sync is
 ~15 calls (profile + repos + events + workflow runs for the 12 most recently
-active repos), and snapshots are cached so repeat views are free.
+active repos), and snapshots are cached so repeat views are free. Phase 2
+boards load lazily per page (deployments, PR search, repo detail) and cache
+the same way; partial data shows warnings instead of failing.
 
 ### Optional token
 
@@ -65,8 +78,6 @@ npm run preview    # serve the production build
 
 ## Roadmap
 
-- Phase 2: cross-repo Actions board (failing/flaky/slow), deployments &
-  sites board with push-to-live cycle time, repo detail pages, PR stats
 - Phase 3: traffic charts, Pages build status, Actions minutes,
   notifications summary
 

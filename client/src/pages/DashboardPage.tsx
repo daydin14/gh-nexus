@@ -6,7 +6,8 @@ import {
   languageBreakdown, latestRunByRepo, medianDurationSec, needsAttention,
   shippingStreak, totalStars,
 } from '../lib/metrics';
-import { exportReposCsv, exportSnapshotJson } from '../lib/storage';
+import { UserTabs } from '../components/UserShell';
+import { exportAllJson, exportReposCsv } from '../lib/storage';
 import type { Repo, WorkflowRun } from '../lib/types';
 import { useStore } from '../stores/store';
 
@@ -36,16 +37,16 @@ function CiDot({ run }: { run: WorkflowRun | undefined }) {
   );
 }
 
-function RepoCard({ repo, run, now }: { repo: Repo; run: WorkflowRun | undefined; now: Date }) {
+function RepoCard({ repo, run, now, username }: { repo: Repo; run: WorkflowRun | undefined; now: Date; username: string }) {
   const score = healthScore(repo, run, now);
   const pagesUrl = repo.homepage || (repo.hasPages ? `https://${repo.fullName.split('/')[0]}.github.io/${repo.name}/` : null);
   return (
     <div className="card bg-base-200 shadow-sm">
       <div className="card-body gap-2 p-4">
         <div className="flex items-start justify-between gap-2">
-          <a href={repo.htmlUrl} target="_blank" rel="noreferrer" className="link link-hover font-semibold break-all">
+          <Link to={`/u/${username}/r/${repo.name}`} className="link link-hover font-semibold break-all">
             {repo.name}
-          </a>
+          </Link>
           <span className={`badge badge-sm ${score >= 75 ? 'badge-success' : score >= 50 ? 'badge-warning' : 'badge-error'}`}
                 title="Health score — formula at the bottom of this page">
             {score}
@@ -64,6 +65,7 @@ function RepoCard({ repo, run, now }: { repo: Repo; run: WorkflowRun | undefined
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <CiDot run={run} />
+          <Link to={`/u/${username}/r/${repo.name}`} className="btn btn-xs btn-ghost">Details</Link>
           {pagesUrl && (
             <a href={pagesUrl} target="_blank" rel="noreferrer" className="btn btn-xs btn-outline">
               Live site ↗
@@ -79,7 +81,7 @@ export default function DashboardPage() {
   const params = useParams();
   const [search] = useSearchParams();
   const username = params.username ?? search.get('user') ?? '';
-  const { snapshot, loading, error, staleBanner, loadUser } = useStore();
+  const { snapshot, loading, error, staleBanner, loadUser, deployments, prBundle } = useStore();
   const [sort, setSort] = useState<SortKey>('pushed');
   const [filter, setFilter] = useState('');
   const now = useMemo(() => new Date(), [snapshot?.fetchedAt]);
@@ -173,10 +175,11 @@ export default function DashboardPage() {
           <button className="btn btn-sm btn-outline" onClick={() => void loadUser(username, true)} disabled={loading}>
             {loading ? <span className="loading loading-spinner loading-xs" /> : 'Refresh'}
           </button>
-          <button className="btn btn-sm btn-ghost" onClick={() => exportSnapshotJson(snap)}>Export JSON</button>
+          <button className="btn btn-sm btn-ghost" onClick={() => exportAllJson(snap, { deployments, prs: prBundle })}>Export JSON</button>
           <button className="btn btn-sm btn-ghost" onClick={() => exportReposCsv(snap)}>Export CSV</button>
         </div>
       </header>
+      <UserTabs username={profile.login} />
 
       <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Kpi label="Repositories" value={String(snap.repos.length)} sub={`${profile.publicRepos} public`} />
@@ -253,7 +256,7 @@ export default function DashboardPage() {
         </div>
         <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {derived.repos.map((repo) => (
-            <RepoCard key={repo.id} repo={repo} run={derived.latest.get(repo.name)} now={now} />
+            <RepoCard key={repo.id} repo={repo} run={derived.latest.get(repo.name)} now={now} username={profile.login} />
           ))}
         </div>
         {derived.repos.length === 0 && <p className="mt-4 text-base-content/60">No repositories match that filter.</p>}
