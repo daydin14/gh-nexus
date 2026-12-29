@@ -1,0 +1,242 @@
+import { useEffect, useMemo } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { RunDurationChart } from '../components/charts';
+import UserShell, { fmtAgo, fmtDuration } from '../components/UserShell';
+import { ciSuccessRate, cycleTimeSec, healthScore, medianDurationSec } from '../lib/metrics';
+import type { Snapshot } from '../lib/types';
+import { useStore } from '../stores/store';
+
+function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
+  const params = useParams();
+  const repoName = params.repo ?? '';
+  const { repoDetail, repoDetailLoading, repoDetailError, loadRepoDetailFor } = useStore();
+
+  useEffect(() => {
+    if (repoName) void loadRepoDetailFor(username, repoName);
+  }, [username, repoName, loadRepoDetailFor]);
+
+  const repo = snap.repos.find((r) => r.name.toLowerCase() === repoName.toLowerCase());
+  const detail =
+    repoDetail &&
+    repoDetail.username.toLowerCase() === username.toLowerCase() &&
+    repoDetail.repo.toLowerCase() === repoName.toLowerCase()
+      ? repoDetail
+      : null;
+  // Prefer fresh detail runs; fall back to snapshot runs while loading.
+  const runs = detail?.runs.length ? detail.runs : snap.runs.filter((r) => r.repo === repo?.name);
+  const now = useMemo(() => new Date(), [snap.fetchedAt]);
+  const latest = runs.length
+    ? [...runs].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0]
+    : undefined;
+  const langEntries = detail
+    ? Object.entries(detail.languages).sort((a, b) => b[1] - a[1])
+    : [];
+  const langTotal = langEntries.reduce((s, [, bytes]) => s + bytes, 0);
+  const pagesUrl =
+    repo?.homepage ||
+    (repo?.hasPages ? `https://${username}.github.io/${repo.name}/` : null);
+
+  if (!repo) {
+    return (
+      <p className="mt-8 text-base-content/70">
+        Repository “{repoName}” was not found in {username}'s loaded repos.{' '}
+        <Link to={`/u/${username}`} className="link link-hover">Back to overview</Link>
+      </p>
+    );
+  }
+
+  return (
+    <>
+      {repoDetailError && <div className="alert alert-warning mt-4"><span>{repoDetailError}</span></div>}
+      {detail?.warnings.map((w) => (
+        <div key={w} className="alert alert-info mt-2 py-2 text-sm"><span>{w}</span></div>
+      ))}
+
+      <section className="mt-6">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-2xl font-bold">{repo.name}</h2>
+          <span className="badge badge-outline" title="Health score — formula on the overview page">
+            health {healthScore(repo, latest, now)}
+          </span>
+          {repo.private && <span className="badge badge-neutral">private</span>}
+          {repo.archived && <span className="badge badge-ghost">archived</span>}
+          {repo.fork && <span className="badge badge-ghost">fork</span>}
+          <span className="ml-auto flex gap-2">
+            {pagesUrl && (
+              <a href={pagesUrl} target="_blank" rel="noreferrer" className="btn btn-sm btn-outline">
+                Live site ↗
+              </a>
+            )}
+            <a href={repo.htmlUrl} target="_blank" rel="noreferrer" className="btn btn-sm btn-outline">
+              GitHub ↗
+            </a>
+            <button
+              className="btn btn-sm btn-ghost"
+              onClick={() => void loadRepoDetailFor(username, repoName, true)}
+              disabled={repoDetailLoading}
+            >
+              {repoDetailLoading ? <span className="loading loading-spinner loading-xs" /> : 'Refresh detail'}
+            </button>
+          </span>
+        </div>
+        {repo.description && <p className="mt-1 text-base-content/70">{repo.description}</p>}
+        <p className="mt-1 text-xs text-base-content/50">
+          ★ {repo.stars} · ⑂ {repo.forks} · {repo.openIssues} open issues · default branch{' '}
+          {repo.defaultBranch} · pushed {fmtAgo(repo.pushedAt)} · created{' '}
+          {new Date(repo.createdAt).toLocaleDateString()}
+          {repo.license && ` · ${repo.license}`}
+          {detail && ` · detail synced ${new Date(detail.fetchedAt).toLocaleString()}`}
+        </p>
+        {repo.topics.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1">
+            {repo.topics.map((t) => (
+              <span key={t} className="badge badge-ghost badge-sm">{t}</span>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <div className="stat rounded-box bg-base-200 shadow-sm">
+          <div className="stat-title">CI success</div>
+          <div className="stat-value text-2xl sm:text-3xl">
+            {ciSuccessRate(runs) === null ? '—' : `${ciSuccessRate(runs)}%`}
+          </div>
+          <div className="stat-desc">{runs.length} runs loaded</div>
+        </div>
+        <div className="stat rounded-box bg-base-200 shadow-sm">
+          <div className="stat-title">Median run</div>
+          <div className="stat-value text-2xl sm:text-3xl">{fmtDuration(medianDurationSec(runs))}</div>
+        </div>
+        <div className="stat rounded-box bg-base-200 shadow-sm">
+          <div className="stat-title">Deployments</div>
+          <div className="stat-value text-2xl sm:text-3xl">{detail?.deployments.length ?? '…'}</div>
+          <div className="stat-desc">loaded records</div>
+        </div>
+        <div className="stat rounded-box bg-base-200 shadow-sm">
+          <div className="stat-title">Contributors</div>
+          <div className="stat-value text-2xl sm:text-3xl">{detail?.contributors.length ?? '…'}</div>
+          <div className="stat-desc">top contributors shown</div>
+        </div>
+      </section>
+
+      <section className="card mt-6 bg-base-200 shadow-sm">
+        <div className="card-body p-4">
+          <h2 className="card-title text-base">Run history — duration &amp; outcome</h2>
+          <RunDurationChart runs={runs} />
+          <p className="text-xs text-base-content/50">
+            Most recent 40 completed runs; green passed, red failed.
+          </p>
+        </div>
+      </section>
+
+      <section className="mt-6 grid gap-3 lg:grid-cols-2">
+        <div className="card bg-base-200 shadow-sm">
+          <div className="card-body p-4">
+            <h2 className="card-title text-base">Languages</h2>
+            {!detail ? (
+              <p className="text-sm text-base-content/60">Loading…</p>
+            ) : langEntries.length === 0 ? (
+              <p className="text-sm text-base-content/60">No language data.</p>
+            ) : (
+              <ul className="space-y-2 text-sm">
+                {langEntries.map(([lang, bytes]) => (
+                  <li key={lang}>
+                    <div className="flex justify-between">
+                      <span>{lang}</span>
+                      <span className="text-base-content/60">
+                        {langTotal ? Math.round((bytes / langTotal) * 1000) / 10 : 0}%
+                      </span>
+                    </div>
+                    <progress
+                      className="progress progress-primary w-full"
+                      value={bytes}
+                      max={langTotal || 1}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+        <div className="card bg-base-200 shadow-sm">
+          <div className="card-body p-4">
+            <h2 className="card-title text-base">Contributors</h2>
+            {!detail ? (
+              <p className="text-sm text-base-content/60">Loading…</p>
+            ) : detail.contributors.length === 0 ? (
+              <p className="text-sm text-base-content/60">No contributor data.</p>
+            ) : (
+              <ul className="space-y-2 text-sm">
+                {detail.contributors.map((c) => (
+                  <li key={c.login} className="flex items-center gap-2">
+                    <img src={c.avatarUrl} alt="" className="h-6 w-6 rounded-full" />
+                    <a href={c.htmlUrl} target="_blank" rel="noreferrer" className="link link-hover font-medium">
+                      {c.login}
+                    </a>
+                    <span className="ml-auto text-base-content/60">{c.contributions} commits</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section className="mt-8">
+        <h2 className="text-xl font-bold">Deployments timeline</h2>
+        {!detail ? (
+          <p className="mt-3 text-sm text-base-content/60">Loading…</p>
+        ) : detail.deployments.length === 0 ? (
+          <p className="mt-3 text-sm text-base-content/60">No deployment records for this repo.</p>
+        ) : (
+          <div className="mt-3 overflow-x-auto rounded-box bg-base-200 shadow-sm">
+            <table className="table table-sm">
+              <thead>
+                <tr><th>Environment</th><th>Status</th><th>Ref</th><th>Deployed</th><th>Push-to-live</th><th>Live</th></tr>
+              </thead>
+              <tbody>
+                {[...detail.deployments]
+                  .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+                  .map((d) => (
+                    <tr key={d.id}>
+                      <td><span className="badge badge-outline badge-sm">{d.environment}</span></td>
+                      <td>
+                        {d.state ? (
+                          <span className={`badge badge-sm ${
+                            d.state === 'success' ? 'badge-success'
+                            : d.state === 'failure' || d.state === 'error' ? 'badge-error'
+                            : 'badge-warning'
+                          }`}>{d.state}</span>
+                        ) : <span className="badge badge-ghost badge-sm">unknown</span>}
+                      </td>
+                      <td className="whitespace-nowrap">{d.ref}</td>
+                      <td className="whitespace-nowrap" title={new Date(d.stateAt ?? d.createdAt).toLocaleString()}>
+                        {fmtAgo(d.stateAt ?? d.createdAt)}
+                      </td>
+                      <td>{fmtDuration(cycleTimeSec(d, runs))}</td>
+                      <td>
+                        {d.environmentUrl ? (
+                          <a href={d.environmentUrl} target="_blank" rel="noreferrer" className="btn btn-xs btn-outline">
+                            Visit ↗
+                          </a>
+                        ) : '—'}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="mt-2 text-xs text-base-content/50">
+          Status is loaded for the latest deployment per environment; older records show unknown.
+          Push-to-live needs a matching deploy run with commit data.
+        </p>
+      </section>
+    </>
+  );
+}
+
+export default function RepoPage() {
+  return <UserShell>{(snap, username) => <RepoBoard snap={snap} username={username} />}</UserShell>;
+}
