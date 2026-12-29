@@ -5,12 +5,21 @@ import {
   fetchPrBundle, fetchReleasesBundle, fetchRepoDetail, fetchSnapshot,
   fetchStarred, fetchTokenStatus, fetchTrafficBundle, GitHubError,
 } from '../lib/github';
-import { applyPrivateVisibility, tokenOwnerMatches } from '../lib/metrics';
+import {
+  addToWatchlist, ALERTS_PER_POLL_CAP, ALERT_POLL_INTERVAL_MS,
+  applyPrivateVisibility, failureAlerts, isWatched, mergeSeenFailureIds,
+  newFailures, removeFromWatchlist, tokenOwnerMatches,
+} from '../lib/metrics';
+import {
+  notifyFailure, notifyFailureSummary, type AlertToast,
+} from '../lib/alerts';
 import {
   clearAllLocalData, loadAlerts, loadBilling, loadCalendar, loadDeployments,
   loadGists, loadNotifications, loadPeople, loadPrBundle, loadRecents,
   loadReleases, loadRepoDetail, loadSettings, loadSnapshot, loadStarred,
-  loadTraffic, pushRecent, saveAlerts, saveBilling, saveCalendar,
+  loadLastAlertCheck, loadSeenFailureIds, loadTraffic, loadWatchlist,
+  pushRecent, saveAlerts, saveBilling, saveCalendar, saveLastAlertCheck,
+  saveSeenFailureIds, saveWatchlist,
   saveDeployments, saveGists, saveNotifications, savePeople, savePrBundle,
   saveReleases, saveRepoDetail, saveSettings, saveSnapshot, saveStarred,
   saveTraffic, type Settings,
@@ -92,6 +101,25 @@ interface State {
   releasesLoading: boolean;
   releasesError: string | null;
   loadReleasesFor: (username: string, force?: boolean) => Promise<void>;
+  /* Phase 6 watchlist + failure alerts */
+  watchlist: string[];
+  /** Snapshots by lowercased username, for watchlist cards. */
+  watchSnapshots: Record<string, Snapshot>;
+  watchLoading: Record<string, boolean>;
+  watchErrors: Record<string, string>;
+  /** Returns 'added' | 'removed' | 'full' | 'invalid' for UI feedback. */
+  toggleWatch: (username: string) => 'added' | 'removed' | 'full' | 'invalid';
+  /** Load cards from cache; fetch only accounts with no usable snapshot. */
+  loadWatchlist: () => Promise<void>;
+  /** Refresh stale accounts (all of them when forceAll). Sequential, quota-aware. */
+  refreshWatchlist: (forceAll?: boolean) => Promise<void>;
+  refreshWatched: (username: string) => Promise<void>;
+  setFailureAlerts: (enabled: boolean) => void;
+  lastAlertCheck: string | null;
+  alertToasts: AlertToast[];
+  dismissToast: (id: string) => void;
+  /** One poll cycle; gating (enabled/visible/interval) lives in shouldPoll. */
+  pollFailures: () => Promise<void>;
   clearAllData: () => void;
 }
 
@@ -141,6 +169,12 @@ export const useStore = create<State>((set, get) => ({
   releasesLoading: false,
   releasesError: null,
   compare: { a: null, b: null, loading: false, error: null },
+  watchlist: loadWatchlist(),
+  watchSnapshots: {},
+  watchLoading: {},
+  watchErrors: {},
+  lastAlertCheck: loadLastAlertCheck(),
+  alertToasts: [],
 
   setTheme(theme) {
     const settings = { ...get().settings, theme };
@@ -200,7 +234,9 @@ export const useStore = create<State>((set, get) => ({
 
   clearAllData() {
     clearAllLocalData();
-    const settings = { token: '', theme: get().settings.theme, showPrivate: true };
+    const settings = {
+      token: '', theme: get().settings.theme, showPrivate: true, failureAlerts: false,
+    };
     saveSettings(settings);
     set({
       settings, recents: [], snapshot: null, error: null, staleBanner: null,
@@ -211,6 +247,12 @@ export const useStore = create<State>((set, get) => ({
       people: null, peopleError: null, calendar: null, calendarError: null,
       alerts: null, alertsError: null, releases: null, releasesError: null,
       compare: { a: null, b: null, loading: false, error: null },
+  watchlist: loadWatchlist(),
+  watchSnapshots: {},
+  watchLoading: {},
+  watchErrors: {},
+  lastAlertCheck: loadLastAlertCheck(),
+  alertToasts: [],
     });
   },
 
@@ -567,5 +609,156 @@ export const useStore = create<State>((set, get) => ({
         releasesError: cached ? `Refresh failed — showing cached releases. ${message}` : message,
       });
     }
+  },
+
+  /* ---------------- Phase 6: watchlist + failure alerts ---------------- */
+
+  toggleWatch(username) {
+    const list = get().watchlist;
+    if (isWatched(list, username)) {
+      const next = removeFromWatchlist(list, username);
+      saveWatchlist(next);
+      set({ watchlist: next });
+      return 'removed';
+    }
+    const result = addToWatchlist(list, username);
+    if (result.status === 'added') {
+      saveWatchlist(result.list);
+      set({ watchlist: result.list });
+      void get().loadWatchlist();
+      return 'added';
+    }
+    return result.status === 'full' ? 'full' : 'invalid';
+  },
+
+  async loadWatchlist() {
+    for (const username of get().watchlist) {
+      const key = username.toLowerCase();
+      if (get().watchSnapshots[key] || get().watchLoading[key]) continue;
+      let cached = loadSnapshot(username);
+      if (cached?.includesPrivate && !get().settings.token) cached = null;
+      if (cached) {
+        set((st) => ({ watchSnapshots: { ...st.watchSnapshots, [key]: cached as Snapshot } }));
+      } else {
+        await get().refreshWatched(username);
+      }
+    }
+  },
+
+  async refreshWatchlist(forceAll = false) {
+    for (const username of get().watchlist) {
+      const snap = get().watchSnapshots[username.toLowerCase()];
+      const stale = !snap || Date.now() - Date.parse(snap.fetchedAt) >= FRESH_MS;
+      if (forceAll || stale) await get().refreshWatched(username);
+    }
+  },
+
+  async refreshWatched(username) {
+    const key = username.toLowerCase();
+    if (get().watchLoading[key]) return;
+    set((st) => ({ watchLoading: { ...st.watchLoading, [key]: true } }));
+    try {
+      const snap = await fetchSnapshot(username, get().settings.token || null);
+      saveSnapshot(snap);
+      set((st) => {
+        const watchErrors = { ...st.watchErrors };
+        delete watchErrors[key];
+        return {
+          watchSnapshots: { ...st.watchSnapshots, [key]: snap },
+          watchLoading: { ...st.watchLoading, [key]: false },
+          watchErrors,
+        };
+      });
+    } catch (err) {
+      const message = err instanceof GitHubError ? err.message : 'Could not refresh that account.';
+      set((st) => ({
+        watchLoading: { ...st.watchLoading, [key]: false },
+        watchErrors: {
+          ...st.watchErrors,
+          [key]: st.watchSnapshots[key]
+            ? `Refresh failed — showing cached data. ${message}`
+            : message,
+        },
+      }));
+    }
+  },
+
+  setFailureAlerts(enabled) {
+    const settings = { ...get().settings, failureAlerts: enabled };
+    saveSettings(settings);
+    set({ settings });
+    // Enabling seeds the seen set on the first poll (no alert flood for
+    // failures that already happened); see pollFailures.
+    if (enabled) void get().pollFailures();
+  },
+
+  dismissToast(id) {
+    set((st) => ({ alertToasts: st.alertToasts.filter((t) => t.id !== id) }));
+  },
+
+  async pollFailures() {
+    const { settings, watchlist, lastAlertCheck } = get();
+    if (!settings.failureAlerts || watchlist.length === 0) return;
+    // Refresh accounts whose snapshot is older than the poll interval so
+    // new failures can actually appear; sequential to respect quota.
+    for (const username of watchlist) {
+      const snap = get().watchSnapshots[username.toLowerCase()]
+        ?? loadSnapshot(username);
+      const age = snap ? Date.now() - Date.parse(snap.fetchedAt) : Infinity;
+      if (age >= ALERT_POLL_INTERVAL_MS) {
+        await get().refreshWatched(username);
+      } else if (snap && !get().watchSnapshots[username.toLowerCase()]) {
+        const usable = snap.includesPrivate && !settings.token ? null : snap;
+        if (usable) {
+          set((st) => ({
+            watchSnapshots: { ...st.watchSnapshots, [username.toLowerCase()]: usable },
+          }));
+        }
+      }
+    }
+    const snapshots = watchlist
+      .map((u) => get().watchSnapshots[u.toLowerCase()])
+      .filter((s): s is Snapshot => Boolean(s))
+      .map((s) => applyPrivateVisibility(s, settings.showPrivate));
+    const seen = loadSeenFailureIds();
+    const now = new Date();
+    const firstCheck = lastAlertCheck === null;
+    if (!firstCheck) {
+      // Grace window: a run created just before the last check may only
+      // have finished (failed) after it; dedupe by run id prevents repeats.
+      const sinceMs = Date.parse(lastAlertCheck) - 10 * 60 * 1000;
+      const fresh = newFailures(snapshots, seen, sinceMs, now);
+      const toasts: AlertToast[] = [];
+      for (const alert of fresh.slice(0, ALERTS_PER_POLL_CAP)) {
+        if (!notifyFailure(alert)) {
+          toasts.push({
+            id: `run-${alert.runId}`,
+            title: `❌ ${alert.repo} — ${alert.workflowName} failed`,
+            body: `@${alert.username} · ${new Date(alert.createdAt).toLocaleString()}`,
+            url: alert.htmlUrl,
+          });
+        }
+      }
+      const extra = fresh.length - ALERTS_PER_POLL_CAP;
+      if (extra > 0 && !notifyFailureSummary(extra)) {
+        toasts.push({
+          id: `summary-${now.getTime()}`,
+          title: `❌ ${extra} more workflow failures`,
+          body: 'Open the watchlist to see them all.',
+          url: null,
+        });
+      }
+      if (toasts.length) {
+        set((st) => ({ alertToasts: [...st.alertToasts, ...toasts].slice(-6) }));
+      }
+    }
+    // Every observed failure becomes "seen" — including on the first check,
+    // which is what makes enabling alerts flood-free.
+    saveSeenFailureIds(
+      mergeSeenFailureIds(seen, failureAlerts(snapshots).map((a) => a.runId)),
+    );
+    const checkedAt = now.toISOString();
+    saveLastAlertCheck(checkedAt);
+    set({ lastAlertCheck: checkedAt });
   },
 }));
