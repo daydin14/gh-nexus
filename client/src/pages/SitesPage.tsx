@@ -2,7 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import UserShell, { fmtAgo, fmtDuration } from '../components/UserShell';
 import { EmptyState, TableSkeleton } from '../components/placeholders';
-import { medianCycleTimeSec, sitesBoard } from '../lib/metrics';
+import { filterDeployments, medianCycleTimeSec, privateRepoNames, sitesBoard } from '../lib/metrics';
 import { exportDeploymentsCsv } from '../lib/storage';
 import type { Snapshot } from '../lib/types';
 import { useStore } from '../stores/store';
@@ -17,14 +17,23 @@ function stateBadge(state: string | null) {
 }
 
 function SitesBoard({ snap, username }: { snap: Snapshot; username: string }) {
-  const { deployments, deploymentsLoading, deploymentsError, loadDeploymentsFor } = useStore();
+  const { deployments, deploymentsLoading, deploymentsError, loadDeploymentsFor, settings, snapshot } = useStore();
 
   useEffect(() => {
     void loadDeploymentsFor(username);
   }, [username, loadDeploymentsFor, snap.fetchedAt]);
 
-  const bundle =
+  const rawBundle =
     deployments && deployments.username.toLowerCase() === username.toLowerCase() ? deployments : null;
+  const privNames = snapshot ? privateRepoNames(snapshot) : new Set<string>();
+  const bundle = rawBundle && !settings.showPrivate
+    ? {
+        ...rawBundle,
+        deployments: filterDeployments(rawBundle.deployments, privNames),
+        reposChecked: rawBundle.reposChecked.filter((r) => !privNames.has(r.toLowerCase())),
+        pagesBuilds: (rawBundle.pagesBuilds ?? []).filter((b) => !privNames.has(b.repo.toLowerCase())),
+      }
+    : rawBundle;
   const rows = useMemo(
     () => sitesBoard(snap.repos, bundle?.deployments ?? [], snap.runs),
     [snap, bundle],
