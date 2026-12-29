@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { DeployChart, Heatmap, LanguageDonut } from '../components/charts';
+import { ContributionHeatmap, DeployChart, Heatmap, LanguageDonut } from '../components/charts';
 import {
-  activityHeatmap, aggregateTraffic, applyPrivateVisibility, ciSuccessRate,
-  deployFrequency, deploysInLastDays, filterDeployments, filterPrItems,
-  filterRepos, filterTraffic, healthScore, languageBreakdown, latestRunByRepo,
+  activityHeatmap, aggregateDownloads, aggregateTraffic, applyPrivateVisibility,
+  ciSuccessRate, deployFrequency, deploysInLastDays, filterDeployments,
+  filterGists, filterPrItems, filterRepoRows, filterRepos, filterTraffic,
+  gistLanguage, healthScore, languageBreakdown, latestRunByRepo,
   medianDurationSec, needsAttention, privateRepoNames, repoFilterOptions,
-  shippingStreak, tokenOwnerMatches, totalStars,
-  type RepoFilters, type RepoSortKey,
+  rollupAlerts, shapeContributionCalendar, shippingStreak, tokenOwnerMatches,
+  totalStars, type RepoFilters, type RepoSortKey,
 } from '../lib/metrics';
-import { UserTabs } from '../components/UserShell';
+import { UserTabs, fmtAgo } from '../components/UserShell';
 import { BoardSkeleton, EmptyState } from '../components/placeholders';
-import { exportAllJson, exportReposCsv, loadRepoFilters, saveRepoFilters } from '../lib/storage';
+import {
+  exportAlertsCsv, exportAllJson, exportReposCsv, loadRepoFilters, saveRepoFilters,
+} from '../lib/storage';
 import PrivateToggle from '../components/PrivateToggle';
 import { downloadShareCard } from '../lib/shareCard';
 import type { Repo, WorkflowRun } from '../lib/types';
@@ -90,10 +93,16 @@ export default function DashboardPage() {
     snapshot, loading, error, staleBanner, loadUser, deployments, prBundle,
     traffic, trafficLoading, trafficError, loadTrafficFor,
     notifications, loadNotifications, billing, settings,
+    gists, gistsLoading, gistsError, loadGistsFor,
+    starred, people,
+    calendar, calendarLoading, calendarError, loadCalendarFor,
+    alerts, alertsLoading, alertsError, loadAlertsFor,
+    releases, releasesLoading, releasesError, loadReleasesFor,
   } = useStore();
   const showPrivate = settings.showPrivate;
   const [filters, setFilters] = useState<RepoFilters | null>(null);
   const [shareError, setShareError] = useState<string | null>(null);
+  const [calendarYear, setCalendarYear] = useState(() => new Date().getFullYear());
   const now = useMemo(() => new Date(), [snapshot?.fetchedAt]);
 
   useEffect(() => {
@@ -104,12 +113,25 @@ export default function DashboardPage() {
     snapshot && tokenOwnerMatches(snapshot.tokenOwner, username),
   );
   useEffect(() => {
-    // Traffic/notifications are token-owner data: public view hides them.
+    // Traffic/notifications/alerts are token-owner data: public view hides them.
     if (isTokenOwner && showPrivate) {
       void loadTrafficFor(username);
       void loadNotifications();
+      void loadAlertsFor(username);
     }
-  }, [isTokenOwner, showPrivate, username, loadTrafficFor, loadNotifications]);
+  }, [isTokenOwner, showPrivate, username, loadTrafficFor, loadNotifications, loadAlertsFor]);
+
+  useEffect(() => {
+    if (username && snapshot) void loadGistsFor(username);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [username, Boolean(snapshot), showPrivate, loadGistsFor]);
+
+  const hasToken = Boolean(settings.token);
+  useEffect(() => {
+    // Contribution calendar is GraphQL (token only) and can include private
+    // contribution counts, so public view hides it.
+    if (username && hasToken && showPrivate) void loadCalendarFor(username, calendarYear);
+  }, [username, hasToken, showPrivate, calendarYear, loadCalendarFor]);
 
   useEffect(() => {
     if (username) setFilters(loadRepoFilters(username));
@@ -127,6 +149,20 @@ export default function DashboardPage() {
   const snap = rawSnap ? applyPrivateVisibility(rawSnap, showPrivate) : null;
   const hasPrivate = Boolean(rawSnap?.repos.some((r) => r.private));
   const privNames = rawSnap ? privateRepoNames(rawSnap) : new Set<string>();
+  const forUser = <T extends { username: string }>(bundle: T | null): T | null =>
+    bundle && bundle.username.toLowerCase() === username.toLowerCase() ? bundle : null;
+  const gistsBundle = forUser(gists);
+  const alertsBundle = showPrivate ? forUser(alerts) : null;
+  const releasesBundleRaw = forUser(releases);
+  const releasesBundle = releasesBundleRaw && !showPrivate
+    ? { ...releasesBundleRaw, repos: filterRepoRows(releasesBundleRaw.repos, privNames) }
+    : releasesBundleRaw;
+  const calendarData =
+    showPrivate && calendar &&
+    calendar.username.toLowerCase() === username.toLowerCase() &&
+    calendar.year === calendarYear
+      ? calendar
+      : null;
 
   const derived = useMemo(() => {
     if (!snap || !filters) return null;
@@ -139,12 +175,12 @@ export default function DashboardPage() {
       deploys30: deploysInLastDays(snap.runs, 30, now),
       streak: shippingStreak(snap.events, snap.runs, now),
       medianRun: medianDurationSec(snap.runs),
-      attention: needsAttention(snap, now),
+      attention: needsAttention(snap, now, alertsBundle?.repos ?? []),
       freq: deployFrequency(snap.runs, 12, now),
       langs: languageBreakdown(snap.repos),
       heat: activityHeatmap(snap.events, 26, now),
     };
-  }, [snap, filters, now]);
+  }, [snap, filters, now, alertsBundle]);
 
   if (!username) {
     return (
@@ -221,6 +257,14 @@ export default function DashboardPage() {
               : traffic,
             notifications: showPrivate ? notifications : null,
             billing: showPrivate ? billing : null,
+            gists: gistsBundle
+              ? { ...gistsBundle, gists: filterGists(gistsBundle.gists, showPrivate) }
+              : null,
+            starred: forUser(starred),
+            people: forUser(people),
+            calendar: calendarData,
+            alerts: alertsBundle,
+            releases: releasesBundle,
           })}>Export JSON</button>
           <button className="btn btn-sm btn-ghost" onClick={() => exportReposCsv(snap)}>Export CSV</button>
         </div>
@@ -332,6 +376,184 @@ export default function DashboardPage() {
         </section>
       )}
 
+      {isTokenOwner && showPrivate && (
+        <section className="card mt-6 bg-base-200 shadow-sm">
+          <div className="card-body p-4">
+            <h2 className="card-title text-base">
+              🛡 Security alerts (Dependabot)
+              {alertsBundle && rollupAlerts(alertsBundle.repos).totalOpen > 0 && (
+                <span className="badge badge-error badge-sm">
+                  {rollupAlerts(alertsBundle.repos).totalOpen} open
+                </span>
+              )}
+              <span className="ml-auto flex gap-1">
+                {alertsBundle && (
+                  <button className="btn btn-xs btn-ghost" onClick={() => exportAlertsCsv(alertsBundle)}>
+                    Export CSV
+                  </button>
+                )}
+                <button
+                  className="btn btn-xs btn-ghost"
+                  onClick={() => void loadAlertsFor(username, true)}
+                  disabled={alertsLoading}
+                >
+                  {alertsLoading ? <span className="loading loading-spinner loading-xs" /> : 'Refresh'}
+                </button>
+              </span>
+            </h2>
+            {alertsError && <p className="text-sm text-warning">{alertsError}</p>}
+            {!alertsBundle ? (
+              <p className="py-6 text-center text-sm text-base-content/60">
+                {alertsLoading ? 'Checking Dependabot alerts…' : 'Security alerts load with your token.'}
+              </p>
+            ) : rollupAlerts(alertsBundle.repos).totalOpen === 0 ? (
+              <p className="text-sm">
+                No open Dependabot alerts across {rollupAlerts(alertsBundle.repos).reposChecked} checked repos.
+                {rollupAlerts(alertsBundle.repos).reposUnavailable > 0 &&
+                  ` ${rollupAlerts(alertsBundle.repos).reposUnavailable} repo(s) returned no alert data (alerts disabled or token permission missing).`}
+              </p>
+            ) : (
+              <>
+                <p className="text-sm">
+                  <strong>{rollupAlerts(alertsBundle.repos).totalOpen}</strong> open alerts in{' '}
+                  {rollupAlerts(alertsBundle.repos).reposWithAlerts} of{' '}
+                  {rollupAlerts(alertsBundle.repos).reposChecked} checked repos —{' '}
+                  {(['critical', 'high', 'medium', 'low'] as const)
+                    .filter((s) => rollupAlerts(alertsBundle.repos).bySeverity[s] > 0)
+                    .map((s) => `${rollupAlerts(alertsBundle.repos).bySeverity[s]} ${s}`)
+                    .join(' · ')}
+                </p>
+                <ul className="mt-2 space-y-1 text-sm">
+                  {rollupAlerts(alertsBundle.repos).ranked.slice(0, 6).map((r) => (
+                    <li key={r.repo} className="flex flex-wrap items-baseline gap-2">
+                      <Link to={`/u/${profile.login}/r/${r.repo}`} className="link link-hover font-medium">{r.repo}</Link>
+                      <span className="badge badge-error badge-sm">{r.total}{r.truncated ? '+' : ''} open</span>
+                      <span className="min-w-0 truncate text-base-content/60">
+                        {r.topAlerts[0] ? `${r.topAlerts[0].packageName}: ${r.topAlerts[0].summary}` : ''}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {alertsBundle?.warnings.map((w) => (
+              <p key={w} className="text-xs text-base-content/50">{w}</p>
+            ))}
+            <p className="text-xs text-base-content/50">
+              Open Dependabot alerts only; needs the Dependabot alerts read
+              permission on your token. Hidden in public view.
+            </p>
+          </div>
+        </section>
+      )}
+
+      <section className="mt-6 grid gap-3 lg:grid-cols-2">
+        <div className="card bg-base-200 shadow-sm">
+          <div className="card-body p-4">
+            <h2 className="card-title text-base">
+              Gists
+              <span className="badge badge-ghost badge-sm">
+                {profile.publicGists ?? 0} public
+                {gistsBundle?.includesSecret && showPrivate
+                  ? ` · ${gistsBundle.gists.filter((g) => !g.public).length} secret shown`
+                  : ''}
+              </span>
+            </h2>
+            {gistsError && <p className="text-sm text-warning">{gistsError}</p>}
+            {!gistsBundle ? (
+              <p className="py-6 text-center text-sm text-base-content/60">
+                {gistsLoading ? 'Loading gists…' : 'Gists could not be loaded.'}
+              </p>
+            ) : filterGists(gistsBundle.gists, showPrivate).length === 0 ? (
+              <p className="py-6 text-center text-sm text-base-content/60">
+                No {showPrivate ? '' : 'public '}gists yet.
+              </p>
+            ) : (
+              <ul className="space-y-1.5 text-sm">
+                {filterGists(gistsBundle.gists, showPrivate).slice(0, 6).map((g) => (
+                  <li key={g.id} className="flex flex-wrap items-baseline gap-2">
+                    <a href={g.htmlUrl} target="_blank" rel="noreferrer" className="link link-hover min-w-0 flex-1 truncate font-medium">
+                      {g.description || g.files[0]?.filename || 'Untitled gist'}
+                    </a>
+                    {gistLanguage(g) && <span className="badge badge-outline badge-sm">{gistLanguage(g)}</span>}
+                    {!g.public && <span className="badge badge-neutral badge-sm">secret</span>}
+                    <span className="shrink-0 text-xs text-base-content/50">
+                      {g.files.length} file{g.files.length === 1 ? '' : 's'} · updated {fmtAgo(g.updatedAt)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {gistsBundle?.warnings.map((w) => (
+              <p key={w} className="text-xs text-base-content/50">{w}</p>
+            ))}
+            <p className="text-xs text-base-content/50">
+              Most recently updated first. Secret gists appear only for the
+              token owner with private visibility on.
+            </p>
+          </div>
+        </div>
+        <div className="card bg-base-200 shadow-sm">
+          <div className="card-body p-4">
+            <h2 className="card-title text-base">Release downloads</h2>
+            {releasesError && <p className="text-sm text-warning">{releasesError}</p>}
+            {!releasesBundle ? (
+              <>
+                <p className="text-sm text-base-content/70">
+                  Total asset downloads across this account's releases. This
+                  checks each repo (1 API call per repo), so it loads on demand.
+                </p>
+                <button
+                  className="btn btn-sm btn-outline mt-2 self-start"
+                  onClick={() => void loadReleasesFor(username)}
+                  disabled={releasesLoading}
+                >
+                  {releasesLoading
+                    ? <><span className="loading loading-spinner loading-xs" /> Checking releases…</>
+                    : 'Load release downloads'}
+                </button>
+              </>
+            ) : aggregateDownloads(releasesBundle.repos).totalReleases === 0 ? (
+              <p className="py-6 text-center text-sm text-base-content/60">
+                No releases found in the {releasesBundle.repos.length} checked repos.
+              </p>
+            ) : (
+              <>
+                <p className="text-sm">
+                  <strong>{aggregateDownloads(releasesBundle.repos).totalDownloads.toLocaleString()}</strong>{' '}
+                  asset downloads · {aggregateDownloads(releasesBundle.repos).totalReleases} releases in{' '}
+                  {aggregateDownloads(releasesBundle.repos).reposWithReleases} repos
+                </p>
+                <ul className="mt-2 space-y-1 text-sm">
+                  {aggregateDownloads(releasesBundle.repos).byRepo.slice(0, 5).map((r) => (
+                    <li key={r.repo} className="flex justify-between gap-2">
+                      <Link to={`/u/${profile.login}/r/${r.repo}`} className="link link-hover font-medium">{r.repo}</Link>
+                      <span className="text-base-content/60">
+                        {r.downloads.toLocaleString()} downloads · {r.releases} release{r.releases === 1 ? '' : 's'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  className="btn btn-xs btn-ghost mt-1 self-start"
+                  onClick={() => void loadReleasesFor(username, true)}
+                  disabled={releasesLoading}
+                >
+                  {releasesLoading ? <span className="loading loading-spinner loading-xs" /> : 'Refresh'}
+                </button>
+              </>
+            )}
+            {releasesBundle?.warnings.map((w) => (
+              <p key={w} className="text-xs text-base-content/50">{w}</p>
+            ))}
+            <p className="text-xs text-base-content/50">
+              Counts are GitHub's per-asset download counters (source-code
+              archives are not counted by GitHub).
+            </p>
+          </div>
+        </div>
+      </section>
+
       <section className="mt-6 grid gap-3 lg:grid-cols-5">
         <div className="card bg-base-200 shadow-sm lg:col-span-3">
           <div className="card-body p-4">
@@ -366,17 +588,65 @@ export default function DashboardPage() {
 
       <section className="card mt-6 bg-base-200 shadow-sm">
         <div className="card-body p-4">
-          <h2 className="card-title text-base">Public activity — last 26 weeks</h2>
-          {snap.events.length === 0 ? (
-            <p className="py-6 text-center text-sm text-base-content/60">
-              No recent public activity in GitHub's events feed for this user.
-            </p>
+          <h2 className="card-title text-base">
+            {calendarData ? `Contribution calendar — ${calendarYear}` : 'Public activity — last 26 weeks'}
+            {hasToken && showPrivate && (
+              <select
+                className="select select-bordered select-xs ml-auto"
+                value={calendarYear}
+                onChange={(e) => setCalendarYear(Number(e.target.value))}
+                aria-label="Contribution calendar year"
+              >
+                {Array.from(
+                  { length: new Date().getFullYear() - new Date(profile.createdAt).getFullYear() + 1 },
+                  (_, i) => new Date().getFullYear() - i,
+                ).map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
+              </select>
+            )}
+          </h2>
+          {calendarData ? (
+            <>
+              <ContributionHeatmap days={calendarData.days} year={calendarYear} />
+              <p className="text-sm">
+                <strong>{calendarData.totalContributions.toLocaleString()}</strong> contributions in {calendarYear}
+                {' · '}{shapeContributionCalendar([{ contributionDays: calendarData.days.map((d) => ({ date: d.date, contributionCount: d.count })) }]).activeDays} active days
+                {' · '}longest streak {shapeContributionCalendar([{ contributionDays: calendarData.days.map((d) => ({ date: d.date, contributionCount: d.count })) }]).longestStreak}d
+                {calendarData.restrictedContributions > 0 &&
+                  ` · includes ${calendarData.restrictedContributions} private contributions GitHub counts but does not detail`}
+              </p>
+              <p className="text-xs text-base-content/50">
+                GitHub's true contribution calendar (GraphQL, token mode).
+                Counts can include private contributions depending on the
+                account's sharing settings, so the calendar is hidden in
+                public view. Heat levels use fixed thresholds
+                (1–3 / 4–6 / 7–9 / 10+ per day).
+              </p>
+            </>
           ) : (
-            <Heatmap cells={derived.heat} />
+            <>
+              {snap.events.length === 0 ? (
+                <p className="py-6 text-center text-sm text-base-content/60">
+                  No recent public activity in GitHub's events feed for this user.
+                </p>
+              ) : (
+                <Heatmap cells={derived.heat} />
+              )}
+              <p className="text-xs text-base-content/50">
+                From GitHub's public events feed (most recent ~100 events; older activity may not appear).
+                {hasToken && !showPrivate
+                  ? ' The true contribution calendar is hidden in public view because it can include private contribution counts.'
+                  : hasToken
+                    ? calendarLoading
+                      ? ' Loading the true contribution calendar…'
+                      : calendarError
+                        ? ` Contribution calendar unavailable: ${calendarError}`
+                        : ''
+                    : ' Save a token in Settings to see the true contribution calendar (GitHub GraphQL requires auth).'}
+              </p>
+            </>
           )}
-          <p className="text-xs text-base-content/50">
-            From GitHub's public events feed (most recent ~100 events; older activity may not appear).
-          </p>
         </div>
       </section>
 
