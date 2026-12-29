@@ -10,11 +10,13 @@ import { useStore } from '../stores/store';
 function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
   const params = useParams();
   const repoName = params.repo ?? '';
-  const { repoDetail, repoDetailLoading, repoDetailError, loadRepoDetailFor } = useStore();
+  const { repoDetail, repoDetailLoading, repoDetailError, loadRepoDetailFor, settings, snapshot } = useStore();
+  const rawRepo = snapshot?.repos.find((r) => r.name.toLowerCase() === repoName.toLowerCase());
+  const hiddenPrivate = Boolean(rawRepo?.private && !settings.showPrivate);
 
   useEffect(() => {
-    if (repoName) void loadRepoDetailFor(username, repoName);
-  }, [username, repoName, loadRepoDetailFor]);
+    if (repoName && !hiddenPrivate) void loadRepoDetailFor(username, repoName);
+  }, [username, repoName, hiddenPrivate, loadRepoDetailFor]);
 
   const repo = snap.repos.find((r) => r.name.toLowerCase() === repoName.toLowerCase());
   const detail =
@@ -37,6 +39,17 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
     repo?.homepage ||
     (repo?.hasPages ? `https://${username}.github.io/${repo.name}/` : null);
 
+  if (hiddenPrivate) {
+    return (
+      <EmptyState icon="🙈" title="Hidden in public view">
+        <p>
+          “{repoName}” is a private repository and private repos are currently
+          hidden. Use the eye toggle in the header (or Settings) to show them.{' '}
+          <Link to={`/u/${username}`} className="link link-hover">Back to overview</Link>
+        </p>
+      </EmptyState>
+    );
+  }
   if (!repo) {
     return (
       <EmptyState icon="🗂️" title="Repository not found">
@@ -226,6 +239,7 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
         </section>
       )}
 
+      {settings.showPrivate && (
       <section className="card mt-6 bg-base-200 shadow-sm">
         <div className="card-body p-4">
           <h2 className="card-title text-base">Traffic — last 14 days</h2>
@@ -289,6 +303,7 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
           </p>
         </div>
       </section>
+      )}
 
       <section className="mt-8">
         <h2 className="text-xl font-bold">Deployments timeline</h2>
