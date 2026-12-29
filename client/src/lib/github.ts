@@ -1,8 +1,13 @@
-import { mergeRepos, parseBilling, tokenOwnerMatches, unreadCount } from './metrics';
+import {
+  emptySeverityCounts, mergeRepos, normalizeSeverity, parseBilling,
+  SEVERITY_ORDER, tokenOwnerMatches, unreadCount,
+} from './metrics';
 import type {
-  BillingBundle, Contributor, Deployment, DeploymentsBundle, GhEvent,
-  NotificationItem, NotificationsBundle, PagesBuild, PrBundle, PrItem,
-  Profile, Quota, Repo, RepoDetail, RepoTraffic, Snapshot, TokenStatus,
+  AlertsBundle, BillingBundle, ContributionCalendar, Contributor, Deployment,
+  DeploymentsBundle, GhEvent, GistItem, GistsBundle, NotificationItem,
+  NotificationsBundle, PagesBuild, PeopleBundle, Person, PrBundle, PrItem,
+  Profile, Quota, ReleasesBundle, Repo, RepoAlerts, RepoDetail, RepoRelease,
+  RepoReleases, RepoTraffic, Snapshot, StarredBundle, StarredItem, TokenStatus,
   TrafficBundle, TrafficSeries, WorkflowRun,
 } from './types';
 
@@ -36,15 +41,22 @@ interface ApiResult<T> {
   headers: Headers;
 }
 
-async function api<T>(path: string, token: string | null): Promise<ApiResult<T>> {
+async function api<T>(
+  path: string,
+  token: string | null,
+  opts: { accept?: string; method?: string; body?: unknown } = {},
+): Promise<ApiResult<T>> {
   let res: Response;
   try {
     res = await fetch(`${API}${path}`, {
+      method: opts.method ?? 'GET',
       headers: {
-        Accept: 'application/vnd.github+json',
+        Accept: opts.accept ?? 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',
+        ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
+      ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
     });
   } catch {
     throw new GitHubError('network', 'Could not reach api.github.com — check your connection and try again.');
@@ -75,7 +87,7 @@ function toProfile(d: any): Profile {
   return {
     login: d.login, name: d.name ?? null, avatarUrl: d.avatar_url, bio: d.bio ?? null,
     htmlUrl: d.html_url, followers: d.followers, following: d.following,
-    publicRepos: d.public_repos, createdAt: d.created_at,
+    publicRepos: d.public_repos, publicGists: d.public_gists ?? 0, createdAt: d.created_at,
     company: d.company ?? null, location: d.location ?? null,
   };
 }
@@ -460,11 +472,16 @@ export async function fetchPrBundle(username: string, token: string | null): Pro
   };
 }
 
-/** Lazy repo detail: languages, contributors, deployments, fresh runs (4 calls). */
+/**
+ * Lazy repo detail: languages, contributors, deployments, fresh runs,
+ * releases, plus token-mode traffic/Pages build and (token owner only)
+ * Dependabot alerts.
+ */
 export async function fetchRepoDetail(
   username: string,
   repoName: string,
   token: string | null,
+  opts: { includeAlerts?: boolean } = {},
 ): Promise<RepoDetail> {
   const warnings: string[] = [];
   let quota: Quota | null = null;
@@ -484,9 +501,13 @@ export async function fetchRepoDetail(
     fetchRepoDeployments(username, repoName, token, true),
     token ? fetchRepoTraffic(username, repoName, token) : Promise.resolve(null),
     token ? fetchPagesBuild(username, repoName, token) : Promise.resolve(null),
+    fetchRepoReleases(username, repoName, token),
+    token && opts.includeAlerts
+      ? fetchRepoAlerts(username, repoName, token)
+      : Promise.resolve(null),
   ]);
 
-  const [langRes, contribRes, runsRes, depRes, trafficRes, pagesRes] = results;
+  const [langRes, contribRes, runsRes, depRes, trafficRes, pagesRes, releasesRes, alertsRes] = results;
   if (langRes.status === 'fulfilled') {
     languages = langRes.value.data;
     quota = langRes.value.quota ?? quota;
@@ -526,6 +547,17 @@ export async function fetchRepoDetail(
     pagesBuild = pagesRes.value.build;
     quota = pagesRes.value.quota ?? quota;
   }
+  let releases: RepoRelease[] | null = null;
+  if (releasesRes.status === 'fulfilled') {
+    releases = releasesRes.value.releases;
+    quota = releasesRes.value.quota ?? quota;
+    if (releasesRes.value.error) warnings.push(releasesRes.value.error);
+  } else warnings.push('Could not load releases for this repo.');
+  let alerts: RepoAlerts | null = null;
+  if (alertsRes.status === 'fulfilled' && alertsRes.value) {
+    alerts = alertsRes.value.alerts;
+    quota = alertsRes.value.quota ?? quota;
+  }
 
   return {
     username,
@@ -540,6 +572,8 @@ export async function fetchRepoDetail(
     warnings,
     traffic,
     pagesBuild,
+    releases,
+    alerts,
   };
 }
 
@@ -758,5 +792,343 @@ export async function fetchNotifications(token: string): Promise<NotificationsBu
     quota: res.quota,
     warnings: items.length >= 50 ? ['Showing the 50 most recent notifications.'] : [],
   };
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+/* ---------------- Phase 5: gists, starred, people, calendar, alerts, releases ---------------- */
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+/**
+ * Recent gists (1 call). Public endpoint by default; when the saved token
+ * owns the account and private visibility is on, /gists also returns
+ * secret gists (marked as such; filtered out again in public view).
+ */
+export async function fetchGists(
+  username: string,
+  token: string | null,
+  includeSecret: boolean,
+): Promise<GistsBundle> {
+  const path = includeSecret && token
+    ? '/gists?per_page=30'
+    : `/users/${encodeURIComponent(username)}/gists?per_page=30`;
+  const res = await api<any[]>(path, token);
+  const gists: GistItem[] = res.data.map((d) => ({
+    id: String(d.id),
+    description: d.description || null,
+    htmlUrl: d.html_url,
+    createdAt: d.created_at,
+    updatedAt: d.updated_at,
+    comments: d.comments ?? 0,
+    files: Object.values(d.files ?? {}).map((f: any) => ({
+      filename: f.filename, language: f.language ?? null,
+    })),
+    public: Boolean(d.public),
+  }));
+  return {
+    username,
+    fetchedAt: new Date().toISOString(),
+    gists,
+    includesSecret: includeSecret && Boolean(token),
+    quota: res.quota,
+    warnings: gists.length >= 30 ? ['Showing the 30 most recently updated gists.'] : [],
+  };
+}
+
+/**
+ * Starred repos with starred-at dates (star+json media type), up to 3
+ * pages of 100. hasMore flags when the cap cut the list short.
+ */
+export async function fetchStarred(username: string, token: string | null): Promise<StarredBundle> {
+  const items: StarredItem[] = [];
+  let quota: Quota | null = null;
+  let hasMore = false;
+  for (let page = 1; page <= 3; page++) {
+    const res = await api<any[]>(
+      `/users/${encodeURIComponent(username)}/starred?per_page=100&page=${page}`,
+      token,
+      { accept: 'application/vnd.github.star+json' },
+    );
+    quota = res.quota ?? quota;
+    for (const d of res.data) {
+      // With the star media type each entry wraps the repo; tolerate both.
+      const repoData = d.repo ?? d;
+      items.push({ repo: toRepo(repoData), starredAt: d.starred_at ?? null });
+    }
+    if (res.data.length < 100) break;
+    if (page === 3) hasMore = true;
+  }
+  return {
+    username,
+    fetchedAt: new Date().toISOString(),
+    items,
+    hasMore,
+    quota,
+    warnings: hasMore ? ['Showing the 300 most recently starred repos.'] : [],
+  };
+}
+
+function toPerson(d: any): Person {
+  return { login: d.login, avatarUrl: d.avatar_url, htmlUrl: d.html_url, type: d.type ?? 'User' };
+}
+
+async function fetchPeopleList(
+  username: string,
+  kind: 'followers' | 'following',
+  token: string | null,
+): Promise<{ people: Person[]; quota: Quota | null; capped: boolean }> {
+  const people: Person[] = [];
+  let quota: Quota | null = null;
+  let capped = false;
+  for (let page = 1; page <= 3; page++) {
+    const res = await api<any[]>(
+      `/users/${encodeURIComponent(username)}/${kind}?per_page=100&page=${page}`,
+      token,
+    );
+    quota = res.quota ?? quota;
+    people.push(...res.data.map(toPerson));
+    if (res.data.length < 100) break;
+    if (page === 3) capped = true;
+  }
+  return { people, quota, capped };
+}
+
+/** Followers + following (up to 300 each) for the people explorer. */
+export async function fetchPeople(username: string, token: string | null): Promise<PeopleBundle> {
+  const [followers, following] = await Promise.all([
+    fetchPeopleList(username, 'followers', token),
+    fetchPeopleList(username, 'following', token),
+  ]);
+  const warnings: string[] = [];
+  if (followers.capped) warnings.push('Showing the first 300 followers; mutuals are computed within the loaded lists.');
+  if (following.capped) warnings.push('Showing the first 300 accounts followed; mutuals are computed within the loaded lists.');
+  return {
+    username,
+    fetchedAt: new Date().toISOString(),
+    followers: followers.people,
+    following: following.people,
+    quota: following.quota ?? followers.quota,
+    warnings,
+  };
+}
+
+const CALENDAR_QUERY = `
+query($login: String!, $from: DateTime!, $to: DateTime!) {
+  user(login: $login) {
+    contributionsCollection(from: $from, to: $to) {
+      restrictedContributionsCount
+      contributionCalendar {
+        totalContributions
+        weeks { contributionDays { date contributionCount } }
+      }
+    }
+  }
+}`;
+
+/**
+ * True contribution calendar via GraphQL (token required — GraphQL has no
+ * unauthenticated access). Counts include private contributions when the
+ * account shares them; restrictedContributions is reported separately.
+ */
+export async function fetchContributionCalendar(
+  username: string,
+  year: number,
+  token: string,
+): Promise<ContributionCalendar> {
+  const res = await api<any>('/graphql', token, {
+    method: 'POST',
+    body: {
+      query: CALENDAR_QUERY,
+      variables: {
+        login: username,
+        from: `${year}-01-01T00:00:00Z`,
+        to: `${year}-12-31T23:59:59Z`,
+      },
+    },
+  });
+  if (Array.isArray(res.data?.errors) && res.data.errors.length) {
+    throw new GitHubError(
+      'other',
+      `GitHub GraphQL error: ${res.data.errors[0]?.message ?? 'unknown error'}`,
+      res.quota,
+    );
+  }
+  const collection = res.data?.data?.user?.contributionsCollection;
+  if (!collection?.contributionCalendar) {
+    throw new GitHubError('not-found', 'GitHub returned no contribution data for that user/year.', res.quota);
+  }
+  const days = (collection.contributionCalendar.weeks ?? []).flatMap((w: any) =>
+    (w.contributionDays ?? []).map((d: any) => ({ date: d.date, count: d.contributionCount ?? 0 })),
+  );
+  days.sort((a: { date: string }, b: { date: string }) => a.date.localeCompare(b.date));
+  return {
+    username,
+    year,
+    fetchedAt: new Date().toISOString(),
+    totalContributions: collection.contributionCalendar.totalContributions ?? 0,
+    restrictedContributions: collection.restrictedContributionsCount ?? 0,
+    days,
+    quota: res.quota,
+    warnings: [],
+  };
+}
+
+/**
+ * Open Dependabot alerts for one repo (1 call, up to 100). Disabled alerts
+ * or a token without the Dependabot-alerts read permission degrade to a
+ * labeled unavailable state — never a throw (except rate limit).
+ */
+export async function fetchRepoAlerts(
+  username: string,
+  repoName: string,
+  token: string,
+): Promise<{ alerts: RepoAlerts; quota: Quota | null }> {
+  const unavailable = (note: string, quota: Quota | null): { alerts: RepoAlerts; quota: Quota | null } => ({
+    quota,
+    alerts: {
+      repo: repoName, state: 'unavailable', total: 0, truncated: false,
+      bySeverity: emptySeverityCounts(), topAlerts: [], note,
+    },
+  });
+  try {
+    const res = await api<any[]>(
+      `/repos/${encodeURIComponent(username)}/${encodeURIComponent(repoName)}/dependabot/alerts?state=open&per_page=100`,
+      token,
+    );
+    const bySeverity = emptySeverityCounts();
+    const items = res.data.map((d) => {
+      const severity = normalizeSeverity(
+        d.security_advisory?.severity ?? d.security_vulnerability?.severity,
+      );
+      bySeverity[severity] += 1;
+      return {
+        packageName: d.dependency?.package?.name ?? 'unknown package',
+        severity,
+        summary: d.security_advisory?.summary ?? '',
+        htmlUrl: d.html_url ?? null,
+      };
+    });
+    items.sort(
+      (a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity),
+    );
+    return {
+      quota: res.quota,
+      alerts: {
+        repo: repoName,
+        state: 'ok',
+        total: items.length,
+        truncated: items.length >= 100,
+        bySeverity,
+        topAlerts: items.slice(0, 5),
+        note: items.length >= 100 ? 'Showing the first 100 open alerts.' : null,
+      },
+    };
+  } catch (err) {
+    if (err instanceof GitHubError && err.kind === 'rate-limit') throw err;
+    if (err instanceof GitHubError && (err.kind === 'not-found' || err.kind === 'other')) {
+      return unavailable(
+        'Alerts unavailable — Dependabot alerts may be disabled for this repo, or the saved token lacks the Dependabot alerts read permission.',
+        err.quota,
+      );
+    }
+    return {
+      quota: err instanceof GitHubError ? err.quota : null,
+      alerts: {
+        repo: repoName, state: 'error', total: 0, truncated: false,
+        bySeverity: emptySeverityCounts(), topAlerts: [],
+        note: 'Could not load Dependabot alerts for this repo.',
+      },
+    };
+  }
+}
+
+/**
+ * Dependabot alerts across the most recently pushed repos (token owner
+ * only — callers check tokenOwnerMatches). 1 call/repo, capped at 30.
+ */
+export async function fetchAlertsBundle(snap: Snapshot, token: string): Promise<AlertsBundle> {
+  const warnings: string[] = [];
+  let quota: Quota | null = snap.quota;
+  const candidates = snap.repos.filter((r) => !r.archived).slice(0, 30);
+  if (snap.repos.length > candidates.length) {
+    warnings.push(`Security alerts checked for the ${candidates.length} most recently pushed repos.`);
+  }
+  const repos: RepoAlerts[] = [];
+  const rateLimited = await batched(candidates, 4, async (repo) => {
+    const result = await fetchRepoAlerts(snap.username, repo.name, token);
+    quota = result.quota ?? quota;
+    repos.push(result.alerts);
+  });
+  if (rateLimited) warnings.push('Hit the GitHub rate limit while loading security alerts — showing partial data.');
+  return { username: snap.username, fetchedAt: new Date().toISOString(), repos, quota, warnings };
+}
+
+function toRelease(d: any): RepoRelease {
+  const assets = (d.assets ?? []).map((a: any) => ({
+    name: a.name, downloadCount: a.download_count ?? 0, sizeBytes: a.size ?? 0,
+  }));
+  return {
+    id: d.id,
+    tag: d.tag_name ?? '',
+    name: d.name || null,
+    publishedAt: d.published_at ?? d.created_at ?? null,
+    htmlUrl: d.html_url,
+    prerelease: Boolean(d.prerelease),
+    draft: Boolean(d.draft),
+    assets,
+    totalDownloads: assets.reduce((s: number, a: { downloadCount: number }) => s + a.downloadCount, 0),
+  };
+}
+
+/** Releases for one repo with asset download counts (1 call, up to 30). */
+export async function fetchRepoReleases(
+  username: string,
+  repoName: string,
+  token: string | null,
+): Promise<{ releases: RepoRelease[]; quota: Quota | null; error?: string }> {
+  try {
+    const res = await api<any[]>(
+      `/repos/${encodeURIComponent(username)}/${encodeURIComponent(repoName)}/releases?per_page=30`,
+      token,
+    );
+    return { releases: res.data.map(toRelease), quota: res.quota };
+  } catch (err) {
+    if (err instanceof GitHubError && err.kind === 'rate-limit') throw err;
+    return {
+      releases: [],
+      quota: err instanceof GitHubError ? err.quota : null,
+      error: `Could not load releases for ${repoName}.`,
+    };
+  }
+}
+
+/**
+ * Releases across repos for the aggregate downloads tile. Lazy/on-demand:
+ * 1 call/repo, capped at 12 without a token, 30 with one.
+ */
+export async function fetchReleasesBundle(
+  snap: Snapshot,
+  token: string | null,
+): Promise<ReleasesBundle> {
+  const warnings: string[] = [];
+  let quota: Quota | null = snap.quota;
+  const cap = token ? 30 : 12;
+  const candidates = snap.repos.filter((r) => !r.archived).slice(0, cap);
+  if (snap.repos.length > candidates.length) {
+    warnings.push(`Releases checked for the ${candidates.length} most recently pushed repos.`);
+  }
+  const repos: RepoReleases[] = [];
+  const rateLimited = await batched(candidates, 4, async (repo) => {
+    const result = await fetchRepoReleases(snap.username, repo.name, token);
+    quota = result.quota ?? quota;
+    repos.push({
+      repo: repo.name,
+      releases: result.releases,
+      totalDownloads: result.releases.reduce((s, r) => s + r.totalDownloads, 0),
+      ...(result.error ? { error: result.error } : {}),
+    });
+  });
+  if (rateLimited) warnings.push('Hit the GitHub rate limit while loading releases — showing partial data.');
+  return { username: snap.username, fetchedAt: new Date().toISOString(), repos, quota, warnings };
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */

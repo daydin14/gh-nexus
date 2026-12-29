@@ -17,6 +17,8 @@ export function UserTabs({ username }: { username: string }) {
       <NavLink to={`/u/${username}/sites`} className={tab}>Deployments &amp; sites</NavLink>
       <NavLink to={`/u/${username}/prs`} className={tab}>Pull requests</NavLink>
       <NavLink to={`/u/${username}/year/${new Date().getFullYear()}`} className={tab}>Year in review</NavLink>
+      <NavLink to={`/u/${username}/starred`} className={tab}>Starred</NavLink>
+      <NavLink to={`/u/${username}/people`} className={tab}>People</NavLink>
     </div>
   );
 }

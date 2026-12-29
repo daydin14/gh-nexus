@@ -1,6 +1,7 @@
 import type {
-  BillingSummary, Deployment, GhEvent, NotificationItem, PrItem, Repo,
-  RepoTraffic, Snapshot, WorkflowRun,
+  AlertSeverity, BillingSummary, ContributionDay, Deployment, GhEvent,
+  GistItem, NotificationItem, Person, PrItem, Repo, RepoAlerts,
+  RepoReleases, RepoTraffic, Snapshot, StarredItem, WorkflowRun,
 } from './types';
 
 /**
@@ -154,14 +155,17 @@ export function healthScore(repo: Repo, latestRun: WorkflowRun | undefined, now:
 }
 
 export interface AttentionItem {
-  kind: 'failing-ci' | 'stale-issues';
+  kind: 'failing-ci' | 'stale-issues' | 'security-alerts';
   repo: string;
   detail: string;
   url: string;
 }
 
-/** Failing latest CI runs + stale repos (>90d no push) that still have open issues. */
-export function needsAttention(snap: Snapshot, now: Date): AttentionItem[] {
+/**
+ * Failing latest CI runs + stale repos (>90d no push) that still have open
+ * issues + repos with open Dependabot alerts (Phase 5, when loaded).
+ */
+export function needsAttention(snap: Snapshot, now: Date, alerts: RepoAlerts[] = []): AttentionItem[] {
   const items: AttentionItem[] = [];
   const latest = latestRunByRepo(snap.runs);
   for (const repo of snap.repos) {
@@ -184,6 +188,18 @@ export function needsAttention(snap: Snapshot, now: Date): AttentionItem[] {
         url: `${repo.htmlUrl}/issues`,
       });
     }
+  }
+  for (const repoAlerts of alerts) {
+    if (repoAlerts.state !== 'ok' || repoAlerts.total === 0) continue;
+    const repo = snap.repos.find((r) => r.name === repoAlerts.repo);
+    if (!repo || repo.archived) continue;
+    const worst = worstSeverity(repoAlerts.bySeverity);
+    items.push({
+      kind: 'security-alerts',
+      repo: repoAlerts.repo,
+      detail: `${repoAlerts.total}${repoAlerts.truncated ? '+' : ''} open Dependabot alert${repoAlerts.total === 1 ? '' : 's'}${worst ? ` (worst: ${worst})` : ''}`,
+      url: `${repo.htmlUrl}/security/dependabot`,
+    });
   }
   return items;
 }
@@ -854,4 +870,206 @@ export function repoFilterOptions(repos: Repo[]): { languages: string[]; topics:
     for (const t of r.topics) topics.add(t);
   }
   return { languages: [...languages].sort(), topics: [...topics].sort() };
+}
+
+/* ---------------- Phase 5: gists, starred, people, calendar, alerts, releases ---------------- */
+
+/** Remove secret gists (public view). */
+export function filterGists(gists: GistItem[], showPrivate: boolean): GistItem[] {
+  return showPrivate ? gists : gists.filter((g) => g.public);
+}
+
+/** Primary language of a gist = language of its first file that has one. */
+export function gistLanguage(gist: GistItem): string | null {
+  return gist.files.find((f) => f.language)?.language ?? null;
+}
+
+export interface StarredAggregate {
+  total: number;
+  languages: LanguageSlice[];
+  topics: { topic: string; count: number }[];
+  /** Most-starred repos among the starred set. */
+  topByStars: StarredItem[];
+  /** Most recently starred first (items without a date go last). */
+  recentlyStarred: StarredItem[];
+  totalStarsOnStarred: number;
+}
+
+export function aggregateStarred(items: StarredItem[], topN = 8): StarredAggregate {
+  const topicCounts = new Map<string, number>();
+  for (const item of items) {
+    for (const t of item.repo.topics) topicCounts.set(t, (topicCounts.get(t) ?? 0) + 1);
+  }
+  return {
+    total: items.length,
+    languages: languageBreakdown(items.map((i) => ({ ...i.repo, fork: false, archived: false }))),
+    topics: [...topicCounts.entries()]
+      .map(([topic, count]) => ({ topic, count }))
+      .sort((a, b) => b.count - a.count || a.topic.localeCompare(b.topic))
+      .slice(0, 12),
+    topByStars: [...items].sort((a, b) => b.repo.stars - a.repo.stars).slice(0, topN),
+    recentlyStarred: [...items]
+      .sort((a, b) => Date.parse(b.starredAt ?? '1970') - Date.parse(a.starredAt ?? '1970'))
+      .slice(0, topN),
+    totalStarsOnStarred: items.reduce((s, i) => s + i.repo.stars, 0),
+  };
+}
+
+export interface PeopleSplit {
+  mutuals: Person[];
+  followersOnly: Person[];
+  followingOnly: Person[];
+}
+
+/** Mutuals / one-way follows, case-insensitive on login. Order preserved. */
+export function splitPeople(followers: Person[], following: Person[]): PeopleSplit {
+  const followingLogins = new Set(following.map((p) => p.login.toLowerCase()));
+  const followerLogins = new Set(followers.map((p) => p.login.toLowerCase()));
+  return {
+    mutuals: followers.filter((p) => followingLogins.has(p.login.toLowerCase())),
+    followersOnly: followers.filter((p) => !followingLogins.has(p.login.toLowerCase())),
+    followingOnly: following.filter((p) => !followerLogins.has(p.login.toLowerCase())),
+  };
+}
+
+export const SEVERITY_ORDER: AlertSeverity[] = ['critical', 'high', 'medium', 'low', 'unknown'];
+
+export function emptySeverityCounts(): Record<AlertSeverity, number> {
+  return { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 };
+}
+
+export function normalizeSeverity(raw: string | null | undefined): AlertSeverity {
+  const s = (raw ?? '').toLowerCase();
+  return (SEVERITY_ORDER as string[]).includes(s) ? (s as AlertSeverity) : 'unknown';
+}
+
+/** Highest severity present in a count map, or null when all zero. */
+export function worstSeverity(counts: Record<AlertSeverity, number>): AlertSeverity | null {
+  for (const sev of SEVERITY_ORDER) {
+    if (counts[sev] > 0) return sev;
+  }
+  return null;
+}
+
+export interface AlertsRollup {
+  totalOpen: number;
+  bySeverity: Record<AlertSeverity, number>;
+  reposWithAlerts: number;
+  reposChecked: number;
+  reposUnavailable: number;
+  worst: AlertSeverity | null;
+  /** Repos with alerts, worst severity then count first. */
+  ranked: RepoAlerts[];
+}
+
+export function rollupAlerts(repos: RepoAlerts[]): AlertsRollup {
+  const bySeverity = emptySeverityCounts();
+  let totalOpen = 0;
+  for (const r of repos) {
+    if (r.state !== 'ok') continue;
+    totalOpen += r.total;
+    for (const sev of SEVERITY_ORDER) bySeverity[sev] += r.bySeverity[sev];
+  }
+  const severityRank = (r: RepoAlerts) => {
+    const worst = worstSeverity(r.bySeverity);
+    return worst ? SEVERITY_ORDER.indexOf(worst) : SEVERITY_ORDER.length;
+  };
+  return {
+    totalOpen,
+    bySeverity,
+    reposWithAlerts: repos.filter((r) => r.state === 'ok' && r.total > 0).length,
+    reposChecked: repos.length,
+    reposUnavailable: repos.filter((r) => r.state !== 'ok').length,
+    worst: worstSeverity(bySeverity),
+    ranked: repos
+      .filter((r) => r.state === 'ok' && r.total > 0)
+      .sort((a, b) => severityRank(a) - severityRank(b) || b.total - a.total),
+  };
+}
+
+/** Remove alert/release rows belonging to private repos (public view). */
+export function filterRepoRows<T extends { repo: string }>(rows: T[], priv: Set<string>): T[] {
+  if (priv.size === 0) return rows;
+  return rows.filter((r) => !priv.has(r.repo.toLowerCase()));
+}
+
+export interface DownloadsAggregate {
+  totalDownloads: number;
+  totalReleases: number;
+  reposWithReleases: number;
+  byRepo: { repo: string; downloads: number; releases: number }[];
+  topAssets: { repo: string; tag: string; asset: string; downloads: number }[];
+}
+
+export function aggregateDownloads(repos: RepoReleases[], topN = 8): DownloadsAggregate {
+  const ok = repos.filter((r) => !r.error);
+  const assets: DownloadsAggregate['topAssets'] = [];
+  for (const r of ok) {
+    for (const release of r.releases) {
+      for (const asset of release.assets) {
+        assets.push({ repo: r.repo, tag: release.tag, asset: asset.name, downloads: asset.downloadCount });
+      }
+    }
+  }
+  return {
+    totalDownloads: ok.reduce((s, r) => s + r.totalDownloads, 0),
+    totalReleases: ok.reduce((s, r) => s + r.releases.length, 0),
+    reposWithReleases: ok.filter((r) => r.releases.length > 0).length,
+    byRepo: ok
+      .filter((r) => r.releases.length > 0)
+      .map((r) => ({ repo: r.repo, downloads: r.totalDownloads, releases: r.releases.length }))
+      .sort((a, b) => b.downloads - a.downloads),
+    topAssets: assets.sort((a, b) => b.downloads - a.downloads).slice(0, topN),
+  };
+}
+
+/**
+ * Heat level 0–4 for a contribution count. GitHub's own levels are relative
+ * to the user's busiest day; these fixed thresholds are labeled in-app.
+ */
+export function contributionLevel(count: number): number {
+  if (count <= 0) return 0;
+  if (count <= 3) return 1;
+  if (count <= 6) return 2;
+  if (count <= 9) return 3;
+  return 4;
+}
+
+export interface CalendarShape {
+  /** Cells oldest-first, padded with nulls so columns align to Sunday-start weeks. */
+  cells: (ContributionDay | null)[];
+  weeks: number;
+  activeDays: number;
+  longestStreak: number;
+  busiestDay: ContributionDay | null;
+}
+
+/** Shape GraphQL contribution weeks into a renderable, Sunday-aligned grid. */
+export function shapeContributionCalendar(
+  weeks: { contributionDays: { date: string; contributionCount: number }[] }[],
+): CalendarShape {
+  const days: ContributionDay[] = weeks.flatMap((w) =>
+    w.contributionDays.map((d) => ({ date: d.date, count: d.contributionCount })),
+  );
+  days.sort((a, b) => a.date.localeCompare(b.date));
+  const pad = days.length ? new Date(`${days[0].date}T00:00:00Z`).getUTCDay() : 0;
+  const cells: (ContributionDay | null)[] = [
+    ...Array.from({ length: pad }, () => null),
+    ...days,
+  ];
+  let longestStreak = 0;
+  let current = 0;
+  let busiestDay: ContributionDay | null = null;
+  for (const d of days) {
+    current = d.count > 0 ? current + 1 : 0;
+    longestStreak = Math.max(longestStreak, current);
+    if (!busiestDay || d.count > busiestDay.count) busiestDay = d;
+  }
+  return {
+    cells,
+    weeks: Math.ceil(cells.length / 7),
+    activeDays: days.filter((d) => d.count > 0).length,
+    longestStreak,
+    busiestDay: busiestDay && busiestDay.count > 0 ? busiestDay : null,
+  };
 }

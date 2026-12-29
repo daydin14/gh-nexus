@@ -190,3 +190,36 @@ export function TrafficChart({ traffic }: { traffic: RepoTraffic }) {
     </ChartScroll>
   );
 }
+
+import { contributionLevel, shapeContributionCalendar } from '../lib/metrics';
+import type { ContributionDay } from '../lib/types';
+
+/** True contribution calendar (GraphQL, token mode), Sunday-aligned weeks. */
+export function ContributionHeatmap({ days, year }: { days: ContributionDay[]; year: number }) {
+  const shape = shapeContributionCalendar([
+    { contributionDays: days.map((d) => ({ date: d.date, contributionCount: d.count })) },
+  ]);
+  return (
+    <div className="overflow-x-auto pb-2">
+      <div
+        className="grid w-max gap-[3px]"
+        style={{ gridTemplateRows: 'repeat(7, 11px)', gridAutoFlow: 'column' }}
+        role="img"
+        aria-label={`Contribution calendar for ${year}, ${shape.weeks} weeks`}
+      >
+        {shape.cells.map((cell, i) =>
+          cell ? (
+            <div
+              key={cell.date}
+              title={`${cell.date}: ${cell.count} contribution${cell.count === 1 ? '' : 's'}`}
+              className="h-[11px] w-[11px] rounded-[2px]"
+              style={{ background: HEAT_COLORS[contributionLevel(cell.count)] }}
+            />
+          ) : (
+            <div key={`pad-${i}`} className="h-[11px] w-[11px]" aria-hidden="true" />
+          ),
+        )}
+      </div>
+    </div>
+  );
+}

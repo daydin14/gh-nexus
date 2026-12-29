@@ -305,6 +305,123 @@ function RepoBoard({ snap, username }: { snap: Snapshot; username: string }) {
       </section>
       )}
 
+      {settings.showPrivate && detail?.alerts && (
+        <section className="card mt-6 bg-base-200 shadow-sm">
+          <div className="card-body p-4">
+            <h2 className="card-title text-base">
+              🛡 Security alerts (Dependabot)
+              {detail.alerts.state === 'ok' && detail.alerts.total > 0 && (
+                <span className="badge badge-error badge-sm">
+                  {detail.alerts.total}{detail.alerts.truncated ? '+' : ''} open
+                </span>
+              )}
+              {detail.alerts.state === 'ok' && detail.alerts.total === 0 && (
+                <span className="badge badge-success badge-sm">none open</span>
+              )}
+            </h2>
+            {detail.alerts.state !== 'ok' ? (
+              <p className="text-sm text-base-content/60">{detail.alerts.note}</p>
+            ) : detail.alerts.total === 0 ? (
+              <p className="text-sm">No open Dependabot alerts for this repo. 🎉</p>
+            ) : (
+              <>
+                <p className="text-sm">
+                  {(['critical', 'high', 'medium', 'low', 'unknown'] as const)
+                    .filter((s) => detail.alerts && detail.alerts.bySeverity[s] > 0)
+                    .map((s) => `${detail.alerts?.bySeverity[s]} ${s}`)
+                    .join(' · ')}
+                </p>
+                <ul className="mt-2 space-y-1.5 text-sm">
+                  {detail.alerts.topAlerts.map((a, i) => (
+                    <li key={`${a.packageName}-${i}`} className="flex flex-wrap items-baseline gap-2">
+                      <span className={`badge badge-sm ${
+                        a.severity === 'critical' || a.severity === 'high' ? 'badge-error'
+                        : a.severity === 'medium' ? 'badge-warning' : 'badge-ghost'
+                      }`}>{a.severity}</span>
+                      <span className="font-medium">{a.packageName}</span>
+                      <span className="min-w-0 flex-1 truncate text-base-content/60">{a.summary}</span>
+                      {a.htmlUrl && (
+                        <a href={a.htmlUrl} target="_blank" rel="noreferrer" className="btn btn-xs btn-ghost">Alert ↗</a>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <a
+                  href={`${repo.htmlUrl}/security/dependabot`}
+                  target="_blank" rel="noreferrer" className="btn btn-xs btn-outline mt-2 self-start"
+                >
+                  All alerts on GitHub ↗
+                </a>
+              </>
+            )}
+            <p className="text-xs text-base-content/50">
+              Open alerts only, worst first (top 5 shown). Hidden in public view.
+            </p>
+          </div>
+        </section>
+      )}
+
+      <section className="card mt-6 bg-base-200 shadow-sm">
+        <div className="card-body p-4">
+          <h2 className="card-title text-base">
+            Releases
+            {detail?.releases && detail.releases.length > 0 && (
+              <span className="badge badge-ghost badge-sm">
+                {detail.releases.reduce((s, r) => s + r.totalDownloads, 0).toLocaleString()} asset downloads
+              </span>
+            )}
+          </h2>
+          {!detail ? (
+            <div className="space-y-3" role="status" aria-label="Loading releases">
+              <div className="skeleton h-6 w-2/3" />
+              <div className="skeleton h-6 w-1/2" />
+            </div>
+          ) : !detail.releases || detail.releases.length === 0 ? (
+            <p className="text-sm text-base-content/60">
+              No releases published for this repo yet. Release asset download
+              counts appear here once one is published.
+            </p>
+          ) : (
+            <ul className="space-y-3 text-sm">
+              {detail.releases.slice(0, 10).map((r) => (
+                <li key={r.id}>
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <a href={r.htmlUrl} target="_blank" rel="noreferrer" className="link link-hover font-medium">
+                      {r.name || r.tag}
+                    </a>
+                    <span className="badge badge-outline badge-sm">{r.tag}</span>
+                    {r.prerelease && <span className="badge badge-warning badge-sm">pre-release</span>}
+                    {r.draft && <span className="badge badge-neutral badge-sm">draft</span>}
+                    <span className="text-xs text-base-content/50">
+                      {r.publishedAt ? fmtAgo(r.publishedAt) : ''}
+                    </span>
+                    <span className="ml-auto text-base-content/60">
+                      {r.totalDownloads.toLocaleString()} downloads
+                    </span>
+                  </div>
+                  {r.assets.length > 0 && (
+                    <ul className="mt-1 space-y-0.5 pl-4 text-xs text-base-content/60">
+                      {r.assets.map((a) => (
+                        <li key={a.name} className="flex justify-between gap-2">
+                          <span className="min-w-0 truncate">{a.name}</span>
+                          <span className="shrink-0">
+                            {a.downloadCount.toLocaleString()} · {(a.sizeBytes / 1_048_576).toFixed(1)} MB
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="text-xs text-base-content/50">
+            Most recent 10 of up to 30 loaded releases. Download counts are
+            GitHub's per-asset counters; source-code archives are not counted.
+          </p>
+        </div>
+      </section>
+
       <section className="mt-8">
         <h2 className="text-xl font-bold">Deployments timeline</h2>
         {!detail ? (
