@@ -2,6 +2,7 @@ import type {
   BillingBundle, DeploymentsBundle, NotificationsBundle, PrBundle,
   RepoDetail, Snapshot, TrafficBundle,
 } from './types';
+import { DEFAULT_REPO_FILTERS, type RepoFilters } from './metrics';
 
 const SETTINGS_KEY = 'gh-nexus:settings';
 const RECENTS_KEY = 'gh-nexus:recents';
@@ -10,6 +11,8 @@ const snapshotKey = (username: string) => `gh-nexus:snapshot:${username.toLowerC
 export interface Settings {
   token: string;
   theme: string;
+  /** Phase 4: show private repos (token owner only). Default on; off = public view. */
+  showPrivate: boolean;
 }
 
 export const THEMES = [
@@ -21,10 +24,10 @@ export function loadSettings(): Settings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<Settings>;
-      return { token: parsed.token ?? '', theme: parsed.theme ?? 'nexus-dark' };
+      return { token: parsed.token ?? '', theme: parsed.theme ?? 'nexus-dark', showPrivate: parsed.showPrivate ?? true };
     }
   } catch { /* corrupted storage — fall through to defaults */ }
-  return { token: '', theme: 'nexus-dark' };
+  return { token: '', theme: 'nexus-dark', showPrivate: true };
 }
 
 export function saveSettings(settings: Settings): void {
@@ -222,4 +225,21 @@ export function exportAllJson(
     ),
     'application/json',
   );
+}
+
+/* Phase 4: per-user repo filter persistence. */
+
+const repoFiltersKey = (username: string) =>
+  `gh-nexus:repo-filters:${username.toLowerCase()}`;
+
+export function loadRepoFilters(username: string): RepoFilters {
+  try {
+    const raw = localStorage.getItem(repoFiltersKey(username));
+    if (raw) return { ...DEFAULT_REPO_FILTERS, ...(JSON.parse(raw) as Partial<RepoFilters>) };
+  } catch { /* fall through to defaults */ }
+  return { ...DEFAULT_REPO_FILTERS };
+}
+
+export function saveRepoFilters(username: string, filters: RepoFilters): void {
+  try { localStorage.setItem(repoFiltersKey(username), JSON.stringify(filters)); } catch { /* best-effort */ }
 }
